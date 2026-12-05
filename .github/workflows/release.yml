@@ -1,0 +1,276 @@
+name: Release
+# Each merged PR's release:* label decides the bump; the merge is tagged and released with generated notes.
+#   open PR ................. gate fails without a release:* label; a sticky comment previews the tag
+#   merged, no label ........ release:minor; several labels: major > minor > patch; release:skip cuts nothing
+#   dispatch ................ explicit `version` wins (a `-` marks a pre-release), else `bump`
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    types: [opened, reopened, synchronize, edited, labeled, unlabeled]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Explicit version (e.g. v1.2.3 or v1.2.3-rc.1). Empty = bump the latest stable."
+        required: false
+        type: string
+      bump:
+        description: "Bump when no explicit version is given."
+        required: false
+        type: choice
+        options: [minor, patch, major]
+        default: minor
+
+permissions:
+  contents: read
+
+# Release runs queue whole so back-to-back merges compute their tags one at a time.
+concurrency:
+  group: ${{ github.event_name == 'pull_request' && format('autolabel-{0}', github.event.pull_request.number) || 'release' }}
+  cancel-in-progress: false
+
+jobs:
+  autolabel:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: release-drafter/release-drafter/autolabeler@d1a19e60e81a7e650d00a7de9277f87e439117ea # v7.11.0
+        with:
+          config-name: release-drafter.yml
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Bump gate & version preview
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          MARKER="<!-- bump-preview -->"
+          # Keep in sync with the release job's "Refresh bump previews" step.
+          last_stable() { t="$(git tag -l 'v*' --sort=-v:refname | grep -v '-' | head -1 || true)"; echo "${t:-v0.0.0}"; }
+          next_version() {
+            IFS='.' read -r MA MI PA <<< "${PREV#v}"
+            case "$1" in
+              major) MA=$((MA + 1)); MI=0; PA=0 ;;
+              minor) MI=$((MI + 1)); PA=0 ;;
+              *)     PA=$((PA + 1)) ;;
+            esac
+            echo "v${MA}.${MI}.${PA}"
+          }
+          bump_of() {
+            case ",$1," in
+              *,release:skip,*) echo skip ;;
+              *,release:major,*) echo major ;;
+              *,release:minor,*) echo minor ;;
+              *,release:patch,*) echo patch ;;
+              *) echo "" ;;
+            esac
+          }
+          PREV="$(last_stable)"
+          # Live labels: Dependabot adds its labels right after `opened`, so the event payload can miss them.
+          LABELS="$(gh api "repos/$REPO/issues/$PR_NUMBER/labels" --jq 'map(.name) | join(",")')"
+          BUMP="$(bump_of "$LABELS")"
+          NOTE=""
+          case "$BUMP" in
+            skip) ROW="| \`$PREV\` | \`release:skip\` | no release |" ;;
+            "")   ROW="| \`$PREV\` | ⚠️ none | \`release:minor\` fallback: **\`$(next_version minor)\`** |"
+                  NOTE="> ⚠️ No release label (\`release:major\`, \`release:minor\`, \`release:patch\`, \`release:skip\`). The gate fails; an unlabeled merge cuts a minor release." ;;
+            *)    ROW="| \`$PREV\` | \`$BUMP\` | **\`$(next_version "$BUMP")\`** |" ;;
+          esac
+          BODY="$MARKER"$'\n'"### 🔖 Release preview"$'\n\n'"| Current | Bump | On merge |"$'\n'"|:--|:--|:--|"$'\n'"$ROW"
+          [ -n "$NOTE" ] && BODY="$BODY"$'\n\n'"$NOTE"
+          CID="$(gh api "repos/$REPO/issues/$PR_NUMBER/comments" \
+            --jq "map(select(.body|startswith(\"$MARKER\")))[0].id // empty" || true)"
+          if [ -n "$CID" ]; then
+            gh api -X PATCH "repos/$REPO/issues/comments/$CID" -f body="$BODY" >/dev/null \
+              || echo "::warning::could not update the preview comment (fork PR?)"
+          else
+            gh api -X POST "repos/$REPO/issues/$PR_NUMBER/comments" -f body="$BODY" >/dev/null \
+              || echo "::warning::could not post the preview comment (fork PR?)"
+          fi
+          if [ -z "$BUMP" ]; then
+            echo "::error::Add a release label (release:major, release:minor, release:patch or release:skip). An unlabeled merge cuts a minor release."
+            exit 1
+          fi
+
+  version:
+    if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    outputs:
+      new_tag: ${{ steps.compute.outputs.new_tag }}
+      prerelease: ${{ steps.compute.outputs.prerelease }}
+      notes_start: ${{ steps.compute.outputs.notes_start }}
+      pr_number: ${{ steps.pr.outputs.number }}
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Find merged PR and read its release label
+        if: github.event_name == 'push'
+        id: pr
+        env:
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          PR_JSON=$(gh api "repos/${REPO}/commits/${SHA}/pulls" \
+            --jq '[.[] | select(.merged_at != null and .base.ref == "main")] | .[0] // empty')
+          if [ -z "$PR_JSON" ]; then
+            echo "No merged PR for ${SHA}; nothing to release."
+            echo "skip=true" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          LABELS=$(echo "$PR_JSON" | jq -r '[.labels[].name] | join(",")')
+          echo "number=$(echo "$PR_JSON" | jq -r '.number')" >> "$GITHUB_OUTPUT"
+          case ",${LABELS}," in
+            *,release:skip,*)  echo "skip=true"   >> "$GITHUB_OUTPUT"; exit 0 ;;
+            *,release:major,*) echo "bump=major"  >> "$GITHUB_OUTPUT" ;;
+            *,release:minor,*) echo "bump=minor"  >> "$GITHUB_OUTPUT" ;;
+            *,release:patch,*) echo "bump=patch"  >> "$GITHUB_OUTPUT" ;;
+            *)                 echo "bump=minor"  >> "$GITHUB_OUTPUT" ;;
+          esac
+
+      - name: Compute next version
+        if: (github.event_name == 'push' && steps.pr.outputs.skip != 'true') || github.event_name == 'workflow_dispatch'
+        id: compute
+        env:
+          INPUT_VERSION: ${{ inputs.version }} # user-controlled: via env, never interpolated (zizmor: template-injection)
+          INPUT_BUMP: ${{ inputs.bump }}
+          LABEL_BUMP: ${{ steps.pr.outputs.bump }}
+        run: |
+          set -euo pipefail
+          last_stable() { git tag -l 'v*' --sort=-v:refname | grep -v '-' | head -1 || true; }
+          if [ -n "${INPUT_VERSION}" ]; then
+            NEW_TAG="${INPUT_VERSION}"; [ "${NEW_TAG#v}" = "${NEW_TAG}" ] && NEW_TAG="v${NEW_TAG}"
+          else
+            BUMP="${LABEL_BUMP:-${INPUT_BUMP:-minor}}"
+            PREV="$(last_stable)"; [ -z "$PREV" ] && PREV="v0.0.0"
+            IFS='.' read -r MA MI PA <<< "${PREV#v}"
+            case "$BUMP" in
+              major) MA=$((MA + 1)); MI=0; PA=0 ;;
+              minor) MI=$((MI + 1)); PA=0 ;;
+              *)     PA=$((PA + 1)) ;;
+            esac
+            NEW_TAG="v${MA}.${MI}.${PA}"
+          fi
+          case "$NEW_TAG" in *-*) PRE=true ;; *) PRE=false ;; esac
+          NOTES_START=""; [ "$PRE" = false ] && NOTES_START="$(last_stable)"
+          {
+            echo "new_tag=$NEW_TAG"
+            echo "prerelease=$PRE"
+            echo "notes_start=$NOTES_START"
+          } >> "$GITHUB_OUTPUT"
+          echo "Resolved: $NEW_TAG (prerelease=$PRE, notes-start='${NOTES_START}')"
+
+  release:
+    needs: version
+    if: needs.version.outputs.new_tag != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write # push the tag + create the release
+      pull-requests: write # comment the release on the PR
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - name: Checkout # zizmor: ignore[artipacked] -- this job pushes the release tag with the checkout token
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Create and push tag
+        env:
+          TAG: ${{ needs.version.outputs.new_tag }}
+        run: |
+          set -euo pipefail
+          if git ls-remote --tags origin "refs/tags/${TAG}" | grep -q "${TAG}"; then
+            echo "Tag ${TAG} already exists."; exit 1
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git tag -a "${TAG}" -m "Release ${TAG}"
+          git push origin "${TAG}"
+
+      - name: Publish release
+        env:
+          TAG: ${{ needs.version.outputs.new_tag }}
+          PRE: ${{ needs.version.outputs.prerelease }}
+          NOTES_START: ${{ needs.version.outputs.notes_start }}
+        run: |
+          set -euo pipefail
+          args=(--title "$TAG 🚀" --generate-notes)
+          if [ "$PRE" = true ]; then args+=(--prerelease); else args+=(--latest); fi
+          [ -n "$NOTES_START" ] && args+=(--notes-start-tag "$NOTES_START")
+          gh release create "$TAG" "${args[@]}"
+
+      - name: Comment on the merged PR
+        if: github.event_name == 'push' && needs.version.outputs.pr_number != ''
+        env:
+          TAG: ${{ needs.version.outputs.new_tag }}
+          PR_NUMBER: ${{ needs.version.outputs.pr_number }}
+          REPO: ${{ github.repository }}
+        run: |
+          gh pr comment "$PR_NUMBER" --repo "$REPO" --body "🚀 **Release ${TAG}** published: https://github.com/${REPO}/releases/tag/${TAG}"
+
+      - name: Refresh bump previews on open PRs
+        if: needs.version.outputs.prerelease == 'false'
+        env:
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          MARKER="<!-- bump-preview -->"
+          # Keep in sync with the autolabel job's "Bump gate & version preview" step.
+          last_stable() { t="$(git tag -l 'v*' --sort=-v:refname | grep -v '-' | head -1 || true)"; echo "${t:-v0.0.0}"; }
+          next_version() {
+            IFS='.' read -r MA MI PA <<< "${PREV#v}"
+            case "$1" in
+              major) MA=$((MA + 1)); MI=0; PA=0 ;;
+              minor) MI=$((MI + 1)); PA=0 ;;
+              *)     PA=$((PA + 1)) ;;
+            esac
+            echo "v${MA}.${MI}.${PA}"
+          }
+          bump_of() {
+            case ",$1," in
+              *,release:skip,*) echo skip ;;
+              *,release:major,*) echo major ;;
+              *,release:minor,*) echo minor ;;
+              *,release:patch,*) echo patch ;;
+              *) echo "" ;;
+            esac
+          }
+          PREV="$(last_stable)"
+          gh pr list --repo "$REPO" --state open --json number --jq '.[].number' | while read -r NUM; do
+            CID="$(gh api "repos/$REPO/issues/$NUM/comments" \
+              --jq "map(select(.body|startswith(\"$MARKER\")))[0].id // empty")"
+            [ -z "$CID" ] && continue
+            LABELS="$(gh api "repos/$REPO/issues/$NUM/labels" --jq 'map(.name) | join(",")')"
+            BUMP="$(bump_of "$LABELS")"
+            NOTE=""
+            case "$BUMP" in
+              skip) ROW="| \`$PREV\` | \`release:skip\` | no release |" ;;
+              "")   ROW="| \`$PREV\` | ⚠️ none | \`release:minor\` fallback: **\`$(next_version minor)\`** |"
+                    NOTE="> ⚠️ No release label (\`release:major\`, \`release:minor\`, \`release:patch\`, \`release:skip\`). The gate fails; an unlabeled merge cuts a minor release." ;;
+              *)    ROW="| \`$PREV\` | \`$BUMP\` | **\`$(next_version "$BUMP")\`** |" ;;
+            esac
+            BODY="$MARKER"$'\n'"### 🔖 Release preview"$'\n\n'"| Current | Bump | On merge |"$'\n'"|:--|:--|:--|"$'\n'"$ROW"
+            [ -n "$NOTE" ] && BODY="$BODY"$'\n\n'"$NOTE"
+            gh api -X PATCH "repos/$REPO/issues/comments/$CID" -f body="$BODY" >/dev/null
+          done

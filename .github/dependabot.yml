@@ -15,6 +15,6 @@ updates:
       github-actions:
         patterns: ["*"]
         update-types: ["minor", "patch"]
-    labels: [auto-update]
+    labels: [auto-update, ci, release:skip]
     commit-message:
       prefix: "ci"

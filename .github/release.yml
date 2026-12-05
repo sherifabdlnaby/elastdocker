@@ -1,0 +1,22 @@
+# GitHub's generated-release-notes config: groups each release's PRs by their Kind label.
+# A PR lands in its first matching category.
+changelog:
+  categories:
+    - title: 💥 Breaking Changes
+      labels: [release:major]
+    - title: 🔒 Security
+      labels: [security, security-patch]
+    - title: 🚀 Features & Enhancements
+      labels: [feature, enhancement]
+    - title: ⬆️ Upgrades
+      labels: [upgrades]
+    - title: 🐛 Bug Fixes
+      labels: [bug, fix]
+    - title: 🤖 Automatic Updates
+      labels: [auto-update]
+    - title: ⚙️ CI
+      labels: [ci]
+    - title: 📝 Documentation
+      labels: [documentation, docs]
+    - title: Other Changes
+      labels: ["*"]

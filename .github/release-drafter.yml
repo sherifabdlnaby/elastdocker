@@ -1,0 +1,19 @@
+# Autolabeler rules for the Kind labels that group the release notes (.github/release.yml).
+# The bump comes from the release:* labels in workflows/release.yml.
+autolabeler:
+  - label: "documentation"
+    files: ["**/*.md"]
+  - label: "ci"
+    files: [".github/**", ".config/**", "mise.toml", "mise.lock"]
+  - label: "security"
+    title: ['/🔒|security|\bcve\b/i']
+  - label: "upgrades"
+    title: ['/⬆️|upgrade|\bbump\b/i']
+  - label: "bug"
+    title: ['/🐛|🐞|\bfix(es)?\b|\bbug\b/i']
+  - label: "enhancement"
+    title: ["/✨|enhancement/i"]
+  - label: "feature"
+    title: ["/🚀|🎉/i"]
+  - label: "auto-update"
+    title: ["/🤖/i"]
