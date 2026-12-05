@@ -131,8 +131,13 @@ jobs:
           SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
-          PR_JSON=$(gh api "repos/${REPO}/commits/${SHA}/pulls" \
-            --jq '[.[] | select(.merged_at != null and .base.ref == "main")] | .[0] // empty')
+          # GitHub can take seconds to link a fresh merge commit to its PR.
+          for _ in 1 2 3 4 5 6; do
+            PR_JSON=$(gh api "repos/${REPO}/commits/${SHA}/pulls" \
+              --jq '[.[] | select(.merged_at != null and .base.ref == "main")] | .[0] // empty')
+            [ -n "$PR_JSON" ] && break
+            sleep 10
+          done
           if [ -z "$PR_JSON" ]; then
             echo "No merged PR for ${SHA}; nothing to release."
             echo "skip=true" >> "$GITHUB_OUTPUT"; exit 0
