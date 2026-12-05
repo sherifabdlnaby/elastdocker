@@ -56,7 +56,7 @@ Stack Version: [9.5.7](https://www.elastic.co/docs/release-notes/elasticsearch#e
 - Use Docker Compose and `.env` to configure your entire stack parameters.
 - Persist Elasticsearch's Keystore and SSL Certifications.
 - Self-Monitoring Metrics Enabled (using Metricbeat for ES 9+).
-- Prometheus Exporters for Stack Metrics.
+- Prometheus Exporter for Elasticsearch Metrics.
 - Embedded Container Healthchecks for Stack Images.
 
 ### More points
@@ -87,7 +87,7 @@ Elastdocker differs from `deviantony/docker-elk` in the following points.
 
 - Configuring the Self-Monitoring and the Filebeat agent that ship ELK logs to ELK itself. (as a step to shipping it to a monitoring cluster in the future).
 
-- Configured Prometheus Exporters.
+- Configured Prometheus Exporter.
 
 - mise tasks that wrap every stack operation into one short command.
 
@@ -166,7 +166,7 @@ All stack commands live under the `elk:` namespace. Run `mise tasks` to list the
 <details><summary>Expand</summary>
 <p>
 
-#### To Start Monitoring and Prometheus Exporters
+#### To Start Monitoring and the Prometheus Exporter
 
 ```shell
 mise run elk:monitoring
@@ -339,14 +339,13 @@ Head to **Stack Monitoring** tab in Kibana to see cluster metrics for all stack 
 
 > In Production, cluster metrics should be shipped to another dedicated monitoring cluster.
 
-#### Via Prometheus Exporters
+#### Via Prometheus Exporter
 
-If you started Prometheus Exporters using `mise run elk:monitoring` command. Prometheus Exporters will expose metrics at the following ports.
+If you started the Prometheus exporter with `mise run elk:monitoring`, it exposes metrics at the following port.
 
 | **Prometheus Exporter**      | **Port**     | **Recommended Grafana Dashboard**                                         |
 |--------------------------    |----------    |------------------------------------------------  |
 | `elasticsearch-exporter`     | `9114`       | [Elasticsearch by Kristian Jensen](https://grafana.com/grafana/dashboards/4358)                                                |
-| `logstash-exporter`          | `9304`       | [logstash-monitoring by dpavlos](https://github.com/dpavlos/logstash-monitoring)                                               |
 
 **Note:** Elasticsearch Exporter uses updated flags for ES 9 compatibility (`--es.indices` instead of deprecated `--collector.indices`).
 

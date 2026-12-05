@@ -41,13 +41,6 @@ services:
     ports:
       - "9114:9114"
 
-  logstash-exporter:
-    image: ${LOGSTASH_EXPORTER_IMAGE}
-    restart: always
-    ports:
-      - "9304:9304"
-    command: ["-logstash.host", "${LOGSTASH_HOST}"]
-
   # Cluster Logs Shipper ------------------------------
   filebeat-cluster-logs:
     image: ${FILEBEAT_IMAGE_NAME}:${ELK_VERSION}

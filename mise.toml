@@ -50,7 +50,7 @@ compose_setup = "-f docker-compose.setup.yml"
 # service groups
 elk_services = "elasticsearch logstash kibana apm-server"
 elk_log_collection = "filebeat"
-elk_monitoring = "elasticsearch-exporter logstash-exporter filebeat-cluster-logs metricbeat"
+elk_monitoring = "elasticsearch-exporter filebeat-cluster-logs metricbeat"
 elk_nodes = "elasticsearch-1 elasticsearch-2"
 elk_main_services = "{{vars.elk_services}} {{vars.elk_monitoring}}"
 elk_all_services = "{{vars.elk_main_services}} {{vars.elk_nodes}} {{vars.elk_log_collection}}"
