@@ -10,8 +10,8 @@ printf "======= Generating Elastic Stack Certificates =======\n"
 printf "=====================================================\n"
 
 if ! command -v unzip &>/dev/null; then
-	printf "Installing Necessary Tools... \n"
-	yum install -y -q -e 0 unzip
+  printf "Installing Necessary Tools... \n"
+  yum install -y -q -e 0 unzip
 fi
 
 printf "Clearing Old Certificates if exits... \n"
