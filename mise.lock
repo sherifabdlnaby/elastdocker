@@ -2,6 +2,29 @@
 
 lockfile_version = 5
 
+[[tools."aqua:owenlamont/ryl"]]
+version = "0.30.1"
+backend = "aqua:owenlamont/ryl"
+specifiers = ["0.30"]
+
+[tools."aqua:owenlamont/ryl"."platforms.linux-arm64"]
+checksum = "sha256:00411a1b11f04e26a6e2e4c8bfbd241a56f1ed414d08d548f72f19d7ab35accc"
+url = "https://github.com/owenlamont/ryl/releases/download/v0.30.1/ryl-aarch64-unknown-linux-gnu.tar.gz"
+url_api = "https://api.github.com/repos/owenlamont/ryl/releases/assets/875045842"
+provenance = "github-attestations"
+
+[tools."aqua:owenlamont/ryl"."platforms.linux-x64"]
+checksum = "sha256:3dc46787e1b1374d7429541c198b61445ae40d5e1e730f86a07672ede28d6bce"
+url = "https://github.com/owenlamont/ryl/releases/download/v0.30.1/ryl-x86_64-unknown-linux-gnu.tar.gz"
+url_api = "https://api.github.com/repos/owenlamont/ryl/releases/assets/875045931"
+provenance = "github-attestations"
+
+[tools."aqua:owenlamont/ryl"."platforms.macos-arm64"]
+checksum = "sha256:4967162fa22171ca1218f36f30e80524574229002678b6e61654cb9a9835542e"
+url = "https://github.com/owenlamont/ryl/releases/download/v0.30.1/ryl-aarch64-apple-darwin.tar.gz"
+url_api = "https://api.github.com/repos/owenlamont/ryl/releases/assets/875045837"
+provenance = "github-attestations"
+
 [[tools.arbitre]]
 version = "3.1.0"
 backend = "packslip:github.com/jdx/arbitre"
@@ -265,32 +288,3 @@ checksum = "sha256:316d50a32c3726a80ab39c6d12141b70080498973c5e8a9b068b12cde78b1
 checksum_source = "mise-versions"
 url = "https://github.com/crate-ci/typos/releases/download/v1.51.1/typos-v1.51.1-aarch64-apple-darwin.tar.gz"
 url_api = "https://api.github.com/repos/crate-ci/typos/releases/assets/616656668"
-
-[[tools.uv]]
-version = "0.13.5"
-backend = "aqua:astral-sh/uv"
-specifiers = ["0.13"]
-
-[tools.uv."platforms.linux-arm64"]
-checksum = "sha256:4bb69cf95ed13f23713bb7bc09f241896ea0c75b7c557e615a20604b82f9c403"
-url = "https://github.com/astral-sh/uv/releases/download/0.13.5/uv-aarch64-unknown-linux-gnu.tar.gz"
-url_api = "https://api.github.com/repos/astral-sh/uv/releases/assets/664335837"
-provenance = "github-attestations"
-
-[tools.uv."platforms.linux-x64"]
-checksum = "sha256:f68d291c75783122dad58ab77def0e13f3233f358731db5d6d7e8715603b928f"
-url = "https://github.com/astral-sh/uv/releases/download/0.13.5/uv-x86_64-unknown-linux-gnu.tar.gz"
-url_api = "https://api.github.com/repos/astral-sh/uv/releases/assets/664336023"
-provenance = "github-attestations"
-
-[tools.uv."platforms.macos-arm64"]
-checksum = "sha256:743f85035a1996ecb350659e01cd9faea9709829be09b1b4b03c73eaf3c9cd73"
-url = "https://github.com/astral-sh/uv/releases/download/0.13.5/uv-aarch64-apple-darwin.tar.gz"
-url_api = "https://api.github.com/repos/astral-sh/uv/releases/assets/664335803"
-provenance = "github-attestations"
-
-[[tools.yamllint]]
-version = "1.38.0"
-backend = "pypi:yamllint"
-specifiers = ["1"]
-uv = { path = ".mise/locks/yamllint/1.38.0", digest = "sha256:5da2b48409f345445631a91711c352f9174b7e4297601244414e9f10b4765541" }

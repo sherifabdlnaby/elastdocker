@@ -54,7 +54,7 @@ local commitGates: Mapping<String, Step> = new Mapping<String, Step> {
   ["hadolint"] = Builtins.hadolint
 
   // config formats
-  ["yamllint"] = (Builtins.yamllint) { env { ["YAMLLINT_CONFIG_FILE"] = ".config/yamllint.yml" } }
+  ["ryl"] = Builtins.ryl // auto-discovers .config/ryl.toml
   ["taplo"] = Builtins.taplo
 
   // GitHub Actions (workflow correctness, security audit, and SHA-pinning offline)

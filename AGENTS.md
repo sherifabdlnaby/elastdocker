@@ -43,7 +43,7 @@ Linter configs live beside `.config/hk.pkl` in `.config/`. Each step routes to i
 
 ## CI
 
-- `.github/workflows/lint.yml` runs `mise run check --github-annotations` (`--pr` on PRs, `--all` on push/schedule/dispatch) with read-only permissions, and a separate `comment` job maintains one sticky PR comment pointing at `mise run check --fix`. Keep this green by running `mise run check --all` locally.
+- `.github/workflows/lint.yml` runs `mise run check --github-annotations --sarif hk.sarif` (`--pr` on PRs, `--all` on push/schedule/dispatch) with read-only permissions; separate `sarif` and `comment` jobs upload SARIF to Code Scanning and maintain one sticky PR comment pointing at `mise run check --fix`. Keep this green by running `mise run check --all` locally.
 - `.github/workflows/smoke-test.yml` spins up the core stack (`mise run elk:setup && mise run elk`), smoke-tests Elasticsearch + Kibana via `$ELK_PORT` / `$ELK_KIBANA_PORT`, and Trivy-scans the built Elasticsearch image to the Security tab.
 - `.github/workflows/release.yml` tags and publishes a release when a PR merges. Each PR needs one label: `release:major`, `release:minor`, `release:patch`, or `release:skip`.
 
