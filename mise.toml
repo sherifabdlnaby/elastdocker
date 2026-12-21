@@ -59,8 +59,8 @@ elk_main_services = "{{vars.elk_services}} {{vars.elk_monitoring}}"
 elk_all_services = "{{vars.elk_main_services}} {{vars.elk_nodes}} {{vars.elk_log_collection}}"
 
 # ── ▶️ tasks ──────────────────────────────────────────────────────────────────────────────────────
-# Shared tasks live in .config/mise/tasks/shared.toml: dev, dev:down, dev:logs, dev:reset,
-# doctor, doctor:setup, setup:proxy, setup:stamp. `mise tasks` lists them all.
+# Shared tasks live in .config/mise/tasks/shared.toml: dev, dev:*, doctor, doctor:*, setup:*.
+# `mise tasks` lists them all.
 [task_config]
 includes = [".config/mise/tasks"]
 
