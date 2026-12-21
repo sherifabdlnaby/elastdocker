@@ -168,15 +168,17 @@ In a new clone it can say that the config files are not trusted. That is normal:
    | `mise run dev:reset elk`    | Stop the stack and delete its Compose volumes (asks first)                    |
    | `mise run doctor`           | Run the fast checks that `mise run dev` runs first                            |
 
-3. Visit Kibana at `https://127.0.0.1:$ELK_KIBANA_PORT` (default `https://127.0.0.1:19201` on the main checkout; Elasticsearch is `https://127.0.0.1:$ELK_PORT`, default `19200`; APM Server is `https://127.0.0.1:$ELK_APM_PORT`, default `19202`).
+3. Visit Kibana at [https://localhost:5601](https://localhost:5601) or `https://<your_public_ip>:5601` (with bare `docker compose up -d`; under `mise run dev`, Kibana is at `https://127.0.0.1:$ELK_KIBANA_PORT`, default `19201`, Elasticsearch at `https://127.0.0.1:$ELK_PORT`, default `19200`, and APM Server at `https://127.0.0.1:$ELK_APM_PORT`, default `19202`).
 
    Default Username: `elastic`, Password: `changeme`
 
    > - Notice that Elasticsearch, Kibana, and APM Server serve HTTPS directly with self-signed certificates (`proxy = false`), so write `https://` in the browser and pass `--insecure` (or `--cacert secrets/certs/ca/ca.crt`) to `curl`.
-   > - Connection ports come from mise (`ELK_PORT`, `ELK_KIBANA_PORT`, `ELK_APM_PORT`, `ELK_LOGSTASH_PORT`, `ELK_BEATS_PORT`, `ELK_TRANSPORT_PORT`, bound on `127.0.0.1`). Run `mise run dev:status` to see the active ports for this checkout.
+   > - A bare `docker compose up -d` (with `.env`, no mise) publishes default ports (`9200`, `9300`, `5601`, `8200`, `5044`, `9600`) on all interfaces and uses the `elastic` network. Under mise (`mise run dev` or `mise run elk`), ports come from `ELK_PORT`, `ELK_KIBANA_PORT`, `ELK_APM_PORT`, `ELK_LOGSTASH_PORT`, `ELK_BEATS_PORT`, and `ELK_TRANSPORT_PORT` on `127.0.0.1` (run `mise run dev:status` to see the active ports for this checkout).
    > - Modify `.env` for your stack settings (`ELASTIC_PASSWORD`, `ELASTICSEARCH_HEAP`, `LOGSTASH_HEAP`, `ELK_VERSION`), then run `mise run elk:setup` and restart with `mise run dev:down && mise run dev`.
 
-   To start ingesting host container logs, run `mise run elk:collect-docker-logs`. To regenerate certs and keystore at any time, run `mise run elk:setup`, or start detached with `mise run elk`.
+   Whatever your host (e.g. AWS EC2, Azure, DigitalOcean, or an on-premise server), once you expose your host to the network with a bare `docker compose up -d`, ELK components are accessible on their default ports (`9200`, `5601`, `8200`). Since the enabled TLS uses a self-signed certificate, terminate public traffic using your signed certificates.
+
+   To start ingesting host container logs, run `mise run elk:collect-docker-logs`. To regenerate certs and keystore at any time, run `mise run elk:setup`.
 
 ### Many checkouts at once
 

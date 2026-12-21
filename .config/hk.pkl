@@ -106,12 +106,14 @@ hooks {
     steps = commitGates
   }
 
-  // `git push`: push gates, commit-history secret scan, and tests. Best-effort
+  // `git push`: push gates and tests (every commit already passed the commit gates). Best-effort
   // locally (`--no-verify` skips); CI is the authoritative gate.
   ["pre-push"] {
     steps {
       ...pushGates
       ...testGates
+      // Scan pushed commit history to catch a secret a later commit removed (requires a ref range,
+      // so `check` keeps the file scan).
       ["betterleaks-commits"] = (Builtins.betterleaks) {
         scan = "commits"
         config = ".config/betterleaks.toml"

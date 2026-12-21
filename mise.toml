@@ -20,7 +20,7 @@ betterleaks = "2"              # secret scanner (gitleaks-compatible)
 hadolint = "2"                 # Dockerfile linter
 lychee = "0.24"                # dead-link checker (offline; see .config/lychee.toml)
 rumdl = "0.3"                  # Markdown lint + format
-"aqua:owenlamont/ryl" = "0.30" # YAML linter
+"aqua:owenlamont/ryl" = "0.26" # YAML linter
 shellcheck = "0.11"            # also lints workflow `run:` blocks for arbitre
 shfmt = "3"                    # shell formatter
 taplo = "0.10"                 # TOML lint + format
@@ -31,10 +31,12 @@ hk = "2" # .config/hk.pkl imports hk:/ modules, so a bump needs no hk.pkl edit
 
 # ── 🌳 environment ────────────────────────────────────────────────────────────────────────────────
 [env]
-# stack defaults (docker compose also reads .env on its own)
+# stack defaults (bare docker compose reads .env directly without mise)
 _.file = ".env"
-# isolate containers, networks, and volumes per worktree (overrides .env's default)
+# dev stack isolation per worktree: mise.toml wins over .env's COMPOSE_PROJECT_NAME here
 COMPOSE_PROJECT_NAME = "{{ config_root | basename | slugify }}-{{ config_root | hash(len=8) }}"
+ELK_BIND_ADDR = "127.0.0.1"
+ELK_NETWORK_NAME = "{{ config_root | basename | slugify }}-{{ config_root | hash(len=8) }}"
 
 # ── 📏 vars ───────────────────────────────────────────────────────────────────────────────────────
 [vars]
@@ -145,11 +147,8 @@ skip_if = "[ -f secrets/certs/ca/ca.crt ] && [ -f secrets/keystore/elasticsearch
 run = [{ task = "elk:certs" }, { task = "elk:keystore" }]
 
 [tasks.elk]
-description = "Build & start the core ELK stack"
-run = '''
-docker compose up -d --build
-echo "Visit Kibana: https://127.0.0.1:${ELK_KIBANA_PORT} (user: ${ELASTIC_USERNAME}, password from .env)"
-'''
+description = "Build & start the core ELK stack (via mise run dev)"
+run = [{ task = "dev" }]
 
 [tasks."elk:setup"]
 description = "Check prerequisites, then generate Elasticsearch SSL certs + keystore (run once before first start)"
@@ -179,19 +178,21 @@ docker compose {{vars.compose_setup}} run --rm upgrade-keystore
 
 [tasks."elk:all"]
 description = "Build & start ELK plus the monitoring services"
-run = "docker compose {{vars.compose_all}} up -d --build {{vars.elk_main_services}}"
+run = [{ task = "dev" }, { task = "elk:monitoring" }]
 
+# Optional compose overlays (monitor, nodes, logs) stay outside [daemons.elk], which manages only
+# the core docker-compose.yml stack; --no-deps attaches them without recreating daemon containers.
 [tasks."elk:monitoring"]
 description = "Start the monitoring services (Prometheus exporters + Metricbeat)"
-run = "docker compose {{vars.compose_monitoring}} up -d --build {{vars.elk_monitoring}}"
+run = "docker compose {{vars.compose_monitoring}} up -d --build --no-deps {{vars.elk_monitoring}}"
 
 [tasks."elk:nodes"]
 description = "Start two extra Elasticsearch nodes"
-run = "docker compose {{vars.compose_nodes}} up -d --build {{vars.elk_nodes}}"
+run = "docker compose {{vars.compose_nodes}} up -d --build --no-deps {{vars.elk_nodes}}"
 
 [tasks."elk:collect-docker-logs"]
 description = "Start Filebeat to ship host Docker logs into ELK"
-run = "docker compose {{vars.compose_logging}} up -d --build {{vars.elk_log_collection}}"
+run = "docker compose {{vars.compose_logging}} up -d --build --no-deps {{vars.elk_log_collection}}"
 
 [tasks."elk:build"]
 description = "Build stack images (default: all services)"
@@ -279,7 +280,7 @@ ports.beats = { auto = true, base = 19204, stride = 10 }
 ports.transport = { auto = true, base = 19205, stride = 10 }
 proxy = false
 depends = ["init"]
-ready_cmd = { run = 'curl -sfk -m 2 -u "$ELASTIC_USERNAME:$ELASTIC_PASSWORD" "https://127.0.0.1:$ELK_PORT/_cluster/health" >/dev/null && curl -sfk -m 2 -o /dev/null "https://127.0.0.1:$ELK_KIBANA_PORT/login"', timeout = "5m" }
+ready_cmd = { run = 'curl -sfk -m 2 -u "$ELASTIC_USERNAME:$ELASTIC_PASSWORD" "https://127.0.0.1:$ELK_PORT/_cluster/health" >/dev/null && curl -sfk -m 2 -o /dev/null "https://127.0.0.1:$ELK_KIBANA_PORT/login"', timeout = "8m" }
 stop_signal = { signal = "SIGTERM", timeout = "30s" }
 retry = 3
 

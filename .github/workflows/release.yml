@@ -156,7 +156,7 @@ jobs:
         if: (github.event_name == 'push' && steps.pr.outputs.skip != 'true') || github.event_name == 'workflow_dispatch'
         id: compute
         env:
-          INPUT_VERSION: ${{ inputs.version }} # user-controlled: via env, never interpolated (zizmor: template-injection)
+          INPUT_VERSION: ${{ inputs.version }} # user-controlled: via env, never interpolated (template-injection)
           INPUT_BUMP: ${{ inputs.bump }}
           LABEL_BUMP: ${{ steps.pr.outputs.bump }}
         run: |
@@ -195,7 +195,7 @@ jobs:
     env:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
     steps:
-      - name: Checkout # zizmor: ignore[artipacked] -- this job pushes the release tag with the checkout token
+      - name: Checkout # this job pushes the release tag with the checkout token
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
