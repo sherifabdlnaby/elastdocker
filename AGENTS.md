@@ -4,47 +4,52 @@ Guide for AI agents working in this repo. Humans: see [README.md](README.md).
 
 ## What this is
 
-A Docker Compose distribution of the Elastic Stack (Elasticsearch, Logstash, Kibana, APM, Beats). The runtime is **Docker Compose v2**; the stack is driven by **mise tasks** under the `elk:` namespace (`mise run elk:setup`, `mise run elk`, `mise run elk:down`, … see `mise tasks`). mise is required to run the stack. The task names are the users' interface (README documents them), so a rename is a breaking change. There is no application source to build, the repo is compose files, service configs (YAML), Dockerfiles, and shell setup scripts.
+A Docker Compose distribution of the Elastic Stack (Elasticsearch, Logstash, Kibana, APM, Beats). The runtime is **Docker Compose v2**; the stack runs as a mise daemon (`mise run dev`) and also keeps the documented **`elk:` tasks** (`mise run elk:setup`, `mise run elk`, `mise run elk:down`, … see `mise tasks`) as the users' interface, so renaming `elk:*` tasks is a breaking change. There is no application source to build; the repo is compose files, service configs (YAML), Dockerfiles, and shell setup scripts.
 
 ## Toolchain (mise)
 
-[**mise**](https://mise.jdx.dev) pins the linters/formatters, exposes tasks, and wires git hooks. `mise.toml` is the source of truth for `[tools]`, `[tasks]`, `[env]`, `[hooks]`, and `[settings]`. Don't install a linter by hand or bolt on an ad-hoc script, add a mise tool or task instead.
+[**mise**](https://mise.jdx.dev) pins the linters/formatters, exposes tasks, runs the local stack as a daemon, and wires git hooks. `mise.toml` is the source of truth. Don't install tools by hand or bolt on an ad-hoc script; add a mise tool or task instead. Run `mise fmt` after each edit of `mise.toml`.
 
-**Setup** (once, and per new worktree): `mise trust && mise run setup`. Setup first runs `mise doctor project`, which fails fast when a prerequisite mise can't install (e.g. a running Docker engine) is missing; those checks are `[doctor.checks]` in `mise.toml`.
+**Setup** (once, and per new worktree): `mise run setup`. It installs pinned tools (and git hooks via `postinstall`), registers local daemons, runs `mise doctor project` (checks Docker + Compose), and stamps `.config/mise/setup`. `mise run dev` stops and names `mise run setup` when setup is missing or stale: run it, never work around it.
 
-**Run via mise** before calling work done:
+**Run via mise.** The git hooks run `mise run check` and `mise run test`; run them by hand outside the hooks:
 
 ```sh
-mise run check          # all linters/formatters/validators (alias: lint); add --fix to auto-fix
-mise run check --all    # whole tree (default scope is uncommitted changes; --pr = changed vs main)
+mise run check                    # all linters/formatters/validators (alias: lint); add --fix to auto-fix
+mise run check --all              # whole tree (default: uncommitted changes; --pr = changed vs main)
 mise run check --step shellcheck  # one step, for a short feedback loop (--skip-step to exclude)
-mise tasks              # discover every task (elk, elk:setup, elk:down, …)
-mise run <task> --help  # a task's flags
+mise run test                     # fast local tests (no-op; stack smoke test runs in CI)
+mise run dev                      # start the local ELK stack in the background (safe to run again)
+mise tasks                        # discover every task (dev, elk, elk:setup, elk:down, …)
+mise run <task> --help            # a task's flags
 ```
+
+## Local services (mise daemons)
+
+- **`mise run dev`** (alias `dev:up`) runs the fast `doctor` checks (`doctor:setup`, `doctor:docker`), ensures certs and keystore exist via `dev:setup` (`elk:init`), starts the `[daemons.elk]` compose stack in the background, and prints `dev:status`. It is safe to run again and is the repair command for a crashed or `errored` stack. It leaves a running daemon as it is: after editing `mise.toml` or `docker-compose.yml`, run `mise run dev:down`, then `mise run dev`.
+- **Connect through env**, never hardcoded ports: `ELK_PORT` (Elasticsearch HTTPS), `ELK_KIBANA_PORT` (Kibana HTTPS), `ELK_APM_PORT` (APM HTTPS), `ELK_LOGSTASH_PORT`, `ELK_BEATS_PORT`, `ELK_TRANSPORT_PORT`, and `COMPOSE_PROJECT_NAME` come from mise. All ports bind `127.0.0.1` in port block `19200-19209` (shifted by 10 per worktree). Because the containers serve HTTPS with self-signed certs directly, `proxy = false` (no `*.localhost:8443` proxy URL). In a shell without mise activation, run commands as `mise x -- <command>`.
+- **The stack outlives your shell.** Inspect it with `mise run dev:status`, read `mise run dev:logs elk -n 50`, stop it with `mise run dev:down`, and wipe its compose volumes with `mise run --yes dev:reset elk`. Before removing a worktree, run `mise run dev:down` and `mise x -- docker compose down --volumes` in it.
+- **Setup before start:** `dev:setup` runs `elk:init`, and `[daemons.init]` runs the same oneshot task before `[daemons.elk]` starts. `mise run elk:setup` forces regeneration of certs and keystore.
 
 ## Git hooks (hk)
 
-Commits run the [hk](https://hk.jdx.dev) commit gates on staged files, and a push runs the push gates; CI runs both as `mise run check`, so a green commit is not yet a green CI. Fix failures with `mise run check --fix`; don't disable steps to push a commit through. `git commit --no-verify` skips hooks for a WIP commit. `mise run setup` installs the hooks; on Git 2.54+ they live in git config, so an empty `.git/hooks/` does not mean no hooks.
+Commits run [hk](https://hk.jdx.dev) commit gates on staged files (including `mise-lock`, which checks `mise.lock` offline), and a push runs push gates and `mise run test`; CI runs the lint gates as `mise run check`, so a green commit is not yet a green CI. Fix failures with `mise run check --fix`; don't disable steps to push a commit through. `git commit --no-verify` skips hooks for a WIP commit. `mise run setup` installs the hooks via `postinstall`; on Git 2.54+ they live in git config, so an empty `.git/hooks/` does not mean no hooks.
 
 ## Linters
 
-Steps live in `.config/hk.pkl`, grouped into tiers by when they run (commit gates, push gates); the `check` hook mounts every tier. `mise run check --step <TAB>` completes step names, and `hk check --plan --all` lists them.
+Steps live in `.config/hk.pkl` (importing `hk:/Config.pkl` and `hk:/Builtins.pkl`), grouped into `commitGates`, `pushGates`, and `testGates`; the `check` hook mounts `commitGates` + `pushGates`. `mise run check --step <TAB>` completes step names, and `hk check --plan --all` lists them.
 
-Linter configs live beside `.config/hk.pkl` in `.config/`. Each step is routed to its file there (native discovery, an env var, or a `--config` flag spliced in by `withFlag`); a tool that cannot find its config falls back to defaults and still passes, so prove a new route by breaking the file once. betterleaks reads its config only via `BETTERLEAKS_CONFIG`; `.env` (placeholder defaults) is allowlisted there, not a real secret store.
+Linter configs live beside `.config/hk.pkl` in `.config/`. Each step routes to its file there (native discovery, builtin option, env var, or `--config` spliced by `withFlag`); prove any new route by breaking the file once. `betterleaks` uses `config = ".config/betterleaks.toml"` (`.env` placeholder defaults are allowlisted there, not a real secret store). `arbitre` lints GitHub Actions workflows, security audits, and SHA-pinning offline (with `shellcheck` for `run:` blocks).
 
 ## CI
 
-- `.github/workflows/lint.yml` runs `mise run check` (`--pr` on PRs, `--all` on schedule/dispatch), annotates findings on the PR diff, and leaves one sticky comment pointing at `mise run check --fix`. Keep this green by running `mise run check --all` locally.
-- `.github/workflows/smoke-test.yml` spins up the full stack (`mise run elk:setup && mise run elk`), smoke-tests Elasticsearch + Kibana, and Trivy-scans the built image to the Security tab. Changes to compose files or service configs are validated here.
-- `.github/workflows/release.yml` tags and publishes a release when a PR merges. Each PR needs one label: `release:major`, `release:minor`, `release:patch` or `release:skip` (CI-only changes); the PR check fails without one. GitHub Actions are pinned to commit SHAs (enforced by `pinact`); let `mise run check --fix` re-pin after bumping a version comment.
+- `.github/workflows/lint.yml` runs `mise run check --github-annotations` (`--pr` on PRs, `--all` on push/schedule/dispatch) with read-only permissions, and a separate `comment` job maintains one sticky PR comment pointing at `mise run check --fix`. Keep this green by running `mise run check --all` locally.
+- `.github/workflows/smoke-test.yml` spins up the core stack (`mise run elk:setup && mise run elk`), smoke-tests Elasticsearch + Kibana via `$ELK_PORT` / `$ELK_KIBANA_PORT`, and Trivy-scans the built Elasticsearch image to the Security tab.
+- `.github/workflows/release.yml` tags and publishes a release when a PR merges. Each PR needs one label: `release:major`, `release:minor`, `release:patch`, or `release:skip`.
 
 ## Extending the setup
 
-Changing tools, tasks, env, or hooks? Edit the config, then run `mise run check`:
-
-- **`mise.toml`**: `[tools]` (pinned linters + hk), `[tasks]` (stack tasks under `elk:`, compose file sets and service groups in `[vars]`), `[env]` (loads `.env`), `[settings]`.
-- **`mise.lock`**: resolved versions + checksums. Commit it; regenerate with `mise lock` after a `[tools]` change.
-- **`.config/hk.pkl`**: the lint pipeline, with linter configs beside it in `.config/`. Add a fast, file-scoped step to `commitGates`; a slower one to `pushGates` (route it to a mise task).
-- **`.config/mise/`**: project-local state (the setup stamp is gitignored) and the task completion script.
-
-For tool/task/hook syntax, see the [mise](https://mise.jdx.dev) and [hk](https://hk.jdx.dev) docs.
+- **`mise.toml`**: `[tools]`, `[env]` (loads `.env` + worktree `COMPOSE_PROJECT_NAME`), `[vars]`, `[task_config]` + `[tasks]`, `[daemons]`, `[hooks]`, `[doctor.checks]`, and `[settings]`. Run `mise fmt` after edits.
+- **`mise.lock`**: resolved versions + checksums for `macos-arm64`, `linux-x64`, `linux-arm64` (plus any sidecars in `mise lock --sidecars`). Commit it; regenerate with `mise lock` after a `[tools]` change (`mise-lock` fails commits until you do).
+- **`.config/mise/`**: `.config/mise/tasks/shared.toml` holds the shared tasks (`mise.toml` links to it via `[task_config] includes`): never edit it; override repo-specific tasks (like `dev:reset`) in `mise.toml`. `.config/mise/.gitignore` ignores the setup stamp `.config/mise/setup`.
+- **`.config/hk.pkl`**: the lint pipeline, with linter configs beside it in `.config/`. Add fast file-scoped steps to `commitGates`, slower ones to `pushGates` (routing to a mise task).

@@ -48,22 +48,36 @@ jobs:
       - name: Setup mise
         uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
         with:
-          version: "2026.10.24" # pin mise itself, not just the action
+          version: "2026.12.14" # pin mise itself, not just the action
           install: true
           cache: false # see the step above
           experimental: true
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }} # SO tool installs don't hit API rate limits
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }} # so tool installs don't hit API rate limits
 
       # Same tasks local dev runs: generate certs + keystore, then build & start the core stack.
       - name: Build & Deploy
         run: mise run elk:setup && mise run elk
 
       - name: Test Elasticsearch
-        run: timeout 240s sh -c "until curl https://elastic:changeme@localhost:9200 --insecure --silent; do echo 'Elasticsearch Not Up, Retrying...'; sleep 3; done" && echo 'Elasticsearch is up'
+        run: |
+          mise x -- timeout 240s sh <<'EOF'
+          until curl -sfk -u "$ELASTIC_USERNAME:$ELASTIC_PASSWORD" "https://127.0.0.1:$ELK_PORT"; do
+            echo "Elasticsearch Not Up, Retrying..."
+            sleep 3
+          done
+          EOF
+          echo 'Elasticsearch is up'
 
       - name: Test Kibana
-        run: timeout 240s sh -c "until curl https://localhost:5601 --insecure --silent -I; do echo 'Kibana Not Ready, Retrying...'; sleep 3; done" && echo 'Kibana is up'
+        run: |
+          mise x -- timeout 240s sh <<'EOF'
+          until curl -sfk -I "https://127.0.0.1:$ELK_KIBANA_PORT"; do
+            echo "Kibana Not Ready, Retrying..."
+            sleep 3
+          done
+          EOF
+          echo 'Kibana is up'
 
       # Resolve the built image tag from the committed .env (ELK_VERSION rots otherwise).
       - name: Resolve scan image

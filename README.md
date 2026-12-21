@@ -108,56 +108,93 @@ Filebeat automatically discovers containers, parses logs, and ships them to Elas
 
 ## Requirements
 
-- [Docker 20.05 or higher](https://docs.docker.com/install/) with Docker Compose v2
-- 4GB RAM (For Windows and MacOS make sure Docker's VM has more than 4GB+ memory.)
-- [mise](https://mise.jdx.dev) 2026.10.18 or newer. All stack commands are mise tasks.
+- [Docker 20.05 or higher](https://docs.docker.com/install/) with Docker Compose v2 (checked by `mise run setup`)
+- 4GB RAM (For Windows and macOS make sure Docker's VM has 4GB+ memory.)
+- [mise](https://mise.jdx.dev) 2026.12.14 or newer. All stack and dev commands are mise tasks.
 
 <details>
 <summary><b>Install mise (first time on this machine)</b></summary>
 
-```bash
-brew install mise                   # or: curl https://mise.run | sh
-echo 'eval "$(mise activate zsh)"' >> ~/.zshrc   # bash: mise activate bash
-mise doctor                         # confirm the install is healthy
+```sh
+brew install mise                   # macOS / Linux (Homebrew)
+# or: apt install mise · dnf install mise · pacman -S mise · winget install jdx.mise
 ```
 
-See the [installation docs](https://mise.jdx.dev/installing-mise.html) for other shells and Windows.
+Activate mise in your shell and restart it:
+
+```sh
+echo 'eval "$(mise activate zsh)"'  >> ~/.zshrc   # zsh
+echo 'eval "$(mise activate bash)"' >> ~/.bashrc  # bash
+```
+
+Confirm your install is healthy:
+
+```sh
+mise doctor
+```
+
+In a new clone it can say that the config files are not trusted. That is normal: `mise run setup` trusts them. See the [installation docs](https://mise.jdx.dev/installing-mise.html) for other shells and Windows.
 
 </details>
 
 ## Setup
 
-1. Clone the Repository, and allow its mise config to load
-
-     ```bash
-     git clone https://github.com/sherifabdlnaby/elastdocker.git
-     cd elastdocker
-     mise trust
-     ```
-
-2. Initialize Elasticsearch Keystore and TLS Self-Signed Certificates
+1. Clone the repository and run the one-time setup:
 
     ```bash
-    mise run elk:setup
+    git clone https://github.com/sherifabdlnaby/elastdocker.git
+    cd elastdocker
+    mise run setup
     ```
 
-   > **For Linux's docker hosts only**. By default virtual memory [is not enough](https://www.elastic.co/guide/en/elasticsearch/reference/current/vm-max-map-count.html) so run the next command as root `sysctl -w vm.max_map_count=262144`
-3. Start Elastic Stack
+   `mise run setup` trusts the config, installs the pinned tools (git hooks self-install via `postinstall`), registers the local stack daemon, and checks prerequisites (`mise doctor project`: Docker engine + Compose v2). `mise run dev` stops with the command to run when setup is missing or stale.
+
+   > **For Linux Docker hosts only.** By default virtual memory [is not enough](https://www.elastic.co/guide/en/elasticsearch/reference/current/vm-max-map-count.html), so run as root: `sysctl -w vm.max_map_count=262144`
+
+2. Start the Elastic Stack locally:
 
     ```bash
-    mise run elk       # <OR>  docker compose up -d
+    mise run dev       # alias: mise run dev:up (generates certs/keystore on first run)
     ```
 
-4. Visit Kibana at [https://localhost:5601](https://localhost:5601) or `https://<your_public_ip>:5601`
+   This runs fast checks (`mise run doctor`), generates Elasticsearch TLS certificates and keystore if missing, builds and starts the core stack in the background via mise daemons, and prints `mise run dev:status` with the bound ports. It is safe to run again, and the containers keep running after you close your terminal.
+
+   | Command                     | What it does                                                                  |
+   | --------------------------- | ----------------------------------------------------------------------------- |
+   | `mise run dev`              | Generate certs/keystore if missing, start the core stack, and show its status |
+   | `mise run dev:status`       | Show daemon state and Docker Compose service ports                            |
+   | `mise run dev:logs [name…]` | Follow logs (add `-n 50` to skip old lines); Ctrl+C closes them               |
+   | `mise run dev:down`         | Stop the stack (volume data is kept)                                          |
+   | `mise run dev:reset elk`    | Stop the stack and delete its Compose volumes (asks first)                    |
+   | `mise run doctor`           | Run the fast checks that `mise run dev` runs first                            |
+
+3. Visit Kibana at `https://127.0.0.1:$ELK_KIBANA_PORT` (default `https://127.0.0.1:19201` on the main checkout; Elasticsearch is `https://127.0.0.1:$ELK_PORT`, default `19200`; APM Server is `https://127.0.0.1:$ELK_APM_PORT`, default `19202`).
 
    Default Username: `elastic`, Password: `changeme`
 
-    > - Notice that Kibana is configured to use HTTPS, so you'll need to write `https://` before `localhost:5601` in the browser.
-    > - Modify `.env` file for your needs, most importantly `ELASTIC_PASSWORD` that setup your superuser `elastic`'s password, `ELASTICSEARCH_HEAP` & `LOGSTASH_HEAP` for Elasticsearch & Logstash Heap Size.
+   > - Notice that Elasticsearch, Kibana, and APM Server serve HTTPS directly with self-signed certificates (`proxy = false`), so write `https://` in the browser and pass `--insecure` (or `--cacert secrets/certs/ca/ca.crt`) to `curl`.
+   > - Connection ports come from mise (`ELK_PORT`, `ELK_KIBANA_PORT`, `ELK_APM_PORT`, `ELK_LOGSTASH_PORT`, `ELK_BEATS_PORT`, `ELK_TRANSPORT_PORT`, bound on `127.0.0.1`). Run `mise run dev:status` to see the active ports for this checkout.
+   > - Modify `.env` for your stack settings (`ELASTIC_PASSWORD`, `ELASTICSEARCH_HEAP`, `LOGSTASH_HEAP`, `ELK_VERSION`), then run `mise run elk:setup` and restart with `mise run dev:down && mise run dev`.
 
-> Whatever your Host (e.g AWS EC2, Azure, DigitalOcean, or on-premise server), once you expose your host to the network, ELK component will be accessible on their respective ports. Since the enabled TLS uses a self-signed certificate, it is recommended to SSL-Terminate public traffic using your signed certificates.
->
-> 🏃🏻‍♂️ To start ingesting logs, you can start by running `mise run elk:collect-docker-logs` which will collect your host's container logs.
+   To start ingesting host container logs, run `mise run elk:collect-docker-logs`. To regenerate certs and keystore at any time, run `mise run elk:setup`, or start detached with `mise run elk`.
+
+### Many checkouts at once
+
+Each git worktree runs its own isolated stack with its own `COMPOSE_PROJECT_NAME`, Docker network, volumes, and ports (shifted by 10 per worktree from `19200-19209`). In a new worktree:
+
+```sh
+mise run setup
+mise run dev
+```
+
+Before you delete a worktree, stop its daemon and remove its containers and volumes:
+
+```sh
+mise run dev:down
+mise x -- docker compose down --volumes
+```
+
+After removing old worktrees, run `mise daemons prune` (`mise daemons prune --yes` without a terminal) to remove stale daemon registrations.
 
 ### Additional Commands
 
@@ -467,26 +504,27 @@ For a clean installation on ES 9, simply:
 
 ## Development
 
-The repo uses [**mise**](https://mise.jdx.dev) to run the stack, pin the linters/formatters, and wire git hooks, so everyone lints with the same tool versions as CI. Install it per [Requirements](#requirements).
+The repo uses [**mise**](https://mise.jdx.dev) to run the local stack, pin linters/formatters, and wire git hooks, so everyone lints with the same tool versions as CI. Install it per [Requirements](#requirements).
 
 Set up the toolchain once:
 
 ```bash
-mise trust      # allow this repo's mise config to load
-mise run setup  # check prerequisites, install the pinned tools; git hooks self-install
+mise run setup  # install pinned tools, register daemons, check prerequisites; git hooks self-install
 ```
 
-Setup first runs `mise doctor project`, which checks the prerequisites mise can't install (e.g. a running Docker engine) and prints how to fix any that fail. Run it again anytime to diagnose your machine.
+Setup runs `mise doctor project` before stamping setup, checking prerequisites mise can't install (a running Docker engine and Compose v2) and printing how to fix any that fail. Run `mise doctor project` anytime to diagnose your machine.
 
 Everyday commands:
 
 | Command                            | What it does                                                       |
 |------------------------------------|-------------------------------------------------------------------|
+| `mise run dev` (alias `dev:up`)    | Start the local ELK stack in the background and show its status.  |
 | `mise run check` (alias `lint`)    | Run every linter/formatter/validator. Add `--fix` to auto-fix.    |
-| `mise tasks`                       | List all tasks (`elk`, `elk:down`, `elk:logs`, …).                |
+| `mise run test`                    | Run fast local tests (smoke test runs in CI).                     |
+| `mise tasks`                       | List all tasks (`dev`, `elk`, `elk:down`, `elk:logs`, …).         |
 | `mise run <task> --help`           | Show a task's flags.                                              |
 
-On commit, [hk](https://hk.jdx.dev) formats and lints your staged files; a push runs the slower gates. CI runs both as `mise run check`, so lint problems surface before review. Need to bypass it for a WIP commit? `git commit --no-verify`. Tools and tasks live in `mise.toml`, the hook pipeline in `.config/hk.pkl`.
+On commit, [hk](https://hk.jdx.dev) formats and lints your staged files (including checking `mise.lock`); a push runs the push gates and `mise run test`. CI runs the lint gates as `mise run check`, so lint problems surface before review. Need to bypass it for a WIP commit? `git commit --no-verify`. Tools, tasks, and daemons live in `mise.toml` (shared tasks in `.config/mise/tasks/shared.toml`), and the hook pipeline in `.config/hk.pkl`.
 
 ## License
 

@@ -1,8 +1,8 @@
-# Tool, task, env, and git-hook config for this repo. Source of truth for local dev + CI.
-# Setup:  mise trust && mise run setup   (see README.md / AGENTS.md)
+# Tool, task, env, daemon, and git-hook config for this repo. Source of truth for local dev + CI.
+# Setup:  mise run setup   (see README.md / AGENTS.md)
 
 # Oldest mise that supports everything in this file and reads mise.lock.
-min_version = "2026.10.18"
+min_version = "2026.12.14"
 
 # Mask credential values loaded from .env in task output.
 redactions = ["*_KEY", "*_KEY_ID", "*_PASSWORD", "*_TOKEN"]
@@ -10,35 +10,39 @@ redactions = ["*_KEY", "*_KEY_ID", "*_PASSWORD", "*_TOKEN"]
 # ── 🛠️ tools ──────────────────────────────────────────────────────────────────────────────────────
 [tools]
 
-# uv installs the Python-based linters (yamllint) via uvx — see pypi.uvx below
+# uv installs Python-based linters (yamllint) via uvx; see pypi.uvx below
 uv = "0.13"
 
-# linters & formatters (managed by mise, run via hk — see hk.pkl)
-betterleaks = "1"   # secret scanner (gitleaks-compatible)
+# local services
+pitchfork = "2" # runs [daemons]
+jq = "1"        # task completions and dev:reset
+
+# linters & formatters (managed by mise, run via hk; see .config/hk.pkl)
+arbitre = "3"       # GitHub Actions linter, security audit, and SHA-pinning
+betterleaks = "2"   # secret scanner (gitleaks-compatible)
 hadolint = "2"      # Dockerfile linter
-jactionlint = "2"   # GitHub Actions linter (maintained actionlint fork)
-lychee = "0.24"     # dead-link checker (offline; see .config/lychee.toml) — 0.x, pin minor
-pinact = "5"        # pin GitHub Actions to commit SHAs
+lychee = "0.24"     # dead-link checker (offline; see .config/lychee.toml)
 rumdl = "0.3"       # Markdown lint + format
-shellcheck = "0.11" # also lints workflow `run:` blocks for jactionlint
+shellcheck = "0.11" # also lints workflow `run:` blocks for arbitre
 shfmt = "3"         # shell formatter
-taplo = "0.10"      # TOML lint + format — 0.x, pin minor
+taplo = "0.10"      # TOML lint + format
 typos = "1"         # source spell-checker
 yamllint = "1"
-zizmor = "1"        # GitHub Actions security linter
 
 # pre-commit
-hk = "2.8.1" # full MAJOR.MINOR.PATCH pin, must match .config/hk.pkl's amends/import URLs
+hk = "2" # .config/hk.pkl imports hk:/ modules, so a bump needs no hk.pkl edit
 
 # ── 🌳 environment ────────────────────────────────────────────────────────────────────────────────
 [env]
-# Load the stack settings so tasks see them too (docker compose reads .env on its own).
+# stack defaults (docker compose also reads .env on its own)
 _.file = ".env"
-HK_MISE = "1"   # default every hk run to mise's env (`--mise`); hooks resolve tools via `mise x`
+# isolate containers, networks, and volumes per worktree (overrides .env's default)
+COMPOSE_PROJECT_NAME = "{{ config_root | basename | slugify }}-{{ config_root | hash(len=8) }}"
 
 # ── 📏 vars ───────────────────────────────────────────────────────────────────────────────────────
 [vars]
-setup_version = "2" # bump to nudge contributors (via the enter hook) to re-run `mise run setup`
+# bump to nudge contributors (via the enter hook and doctor:setup) to re-run `mise run setup`
+setup_version = "3"
 
 # docker compose file sets (used by the stack tasks below)
 compose_all = "-f docker-compose.yml -f docker-compose.monitor.yml -f docker-compose.nodes.yml -f docker-compose.logs.yml"
@@ -56,17 +60,23 @@ elk_main_services = "{{vars.elk_services}} {{vars.elk_monitoring}}"
 elk_all_services = "{{vars.elk_main_services}} {{vars.elk_nodes}} {{vars.elk_log_collection}}"
 
 # ── ▶️ tasks ──────────────────────────────────────────────────────────────────────────────────────
+# Shared tasks live in .config/mise/tasks/shared.toml: dev, dev:down, dev:logs, dev:reset,
+# doctor, doctor:setup, setup:proxy, setup:stamp. `mise tasks` lists them all.
+[task_config]
+includes = [".config/mise/tasks"]
+
 [tasks.check]
 description = "Run all checks the repo enforces on uncommitted changes, the same suite CI runs"
 alias = ["lint"]
 usage = '''
-    flag "--fix"              help="apply fixes instead of only reporting"
-    flag "--all"              help="run on all files (default: uncommitted changes)"
-    flag "--pr"               help="only files changed vs the default branch (conflicts with --all)"
-    flag "--fail-fast"        help="stop at the first failing step (default: run all, report every failure)"
-    flag "--step <step>"      var=#true help="run only these step(s)"
-    flag "--skip-step <step>" var=#true help="skip these step(s)"
-    flag "--sarif <path>"     help="also write the findings as SARIF (e.g. for GitHub code scanning)"
+    flag "--fix"                help="apply fixes instead of only reporting"
+    flag "--all"                help="run on all files (default: uncommitted changes)"
+    flag "--pr"                 help="only files changed vs the default branch (conflicts with --all)"
+    flag "--fail-fast"          help="stop at the first failing step (default: run all, report every failure)"
+    flag "--step <step>"        var=#true help="run only these step(s)"
+    flag "--skip-step <step>"   var=#true help="skip these step(s)"
+    flag "--sarif <path>"       help="also write the findings as SARIF (e.g. for GitHub code scanning)"
+    flag "--github-annotations" help="print each finding as a GitHub Actions annotation (CI)"
     complete "step" run="hk check --plan --all --json --no-progress 2>/dev/null | jq -r '.steps[].name'"
 '''
 run = '''
@@ -74,37 +84,74 @@ ff=${usage_fail_fast:+--fail-fast}; ff=${ff:---no-fail-fast}   # default to runn
 hk check $ff ${usage_fix:+--fix} ${usage_all:+--all} ${usage_pr:+--pr} \
   ${usage_step:+$(printf -- '--step %s ' $usage_step)} \
   ${usage_skip_step:+$(printf -- '--skip-step %s ' $usage_skip_step)} \
-  ${usage_sarif:+--sarif "$usage_sarif"}
+  ${usage_sarif:+--sarif "$usage_sarif"} ${usage_github_annotations:+--github-annotations}
 '''
 
 [tasks.test]
 description = "Run tests (stack smoke test runs in CI; no local unit tests yet)"
-depends = ["lint"]
+wait_for = ["lint"]
 run = 'echo "No local unit tests. The ELK stack smoke test runs in CI (.github/workflows/smoke-test.yml)."'
 
-[tasks.setup] # one-time, idempotent bootstrap; re-run when `enter` warns it's stale
-description = "Check prerequisites, then install pinned tools and git hooks"
-# Stamp as a run step, not depends_post: depends_post also runs when this task fails.
+[tasks.setup] # one-time, idempotent bootstrap; `dev` stops until it ran
+description = "Install pinned tools, register local daemons, and check prerequisites"
+# in order; a failed step stops the rest, so a broken setup gets no stamp
 run = [
-  "mise doctor project",    # stop early on a missing prerequisite (see [doctor.checks])
   "mise install",           # hk hooks self-install via the postinstall hook
+  "mise daemons register",
+  "mise doctor project",    # slow prerequisite checks (see [doctor.checks])
   { task = "setup:stamp" },
 ]
 
-[tasks."setup:stamp"] # record the setup version in .config/mise/setup
-hide = true
+[tasks."doctor:docker"]
+description = "Stop when the Docker engine does not run"
 quiet = true
-run = 'printf %s "{{vars.setup_version}}" > .config/mise/setup && echo "✅ Setup v{{vars.setup_version}} stamped"'
+run = "docker info >/dev/null 2>&1 || { echo '❌ Docker is not running. Start it, then run again.' >&2; exit 1; }"
+
+[tasks."dev:setup"]
+description = "Ensure Elasticsearch SSL certs and keystore exist before the stack starts"
+depends = ["elk:init"]
+
+[tasks."dev:status"]
+description = "Show the state of the local dev environment"
+run = '''
+mise daemons status
+docker compose ps --format 'table {% raw %}{{.Service}}\t{{.Status}}\t{{.Ports}}{% endraw %}'
+'''
+
+[tasks."dev:reset"]
+description = "Delete a daemon's data (compose volumes for elk); the next `mise run dev` starts it fresh"
+confirm = "Delete all data of {{usage.daemon}}?"
+usage = '''
+    arg "<daemon>" help="Daemon whose data to delete"
+    complete "daemon" run="mise daemons ls --json | jq -r '.[].name'"
+'''
+run = '''
+if [ "$usage_daemon" = "elk" ]; then
+  mise daemons stop elk
+  docker compose {{vars.compose_all}} down --volumes
+  exit 0
+fi
+dir=$(mise daemons ls --json | jq -r --arg n "$usage_daemon" '.[] | select(.name == $n) | .data_dir // empty')
+[ -n "$dir" ] || { echo "$usage_daemon keeps no data" >&2; exit 1; }
+mise daemons stop "$usage_daemon"
+rm -rf "$dir"
+'''
 
 # ── 🐳 ELK stack ──────────────────────────────────────────────────────────────────────────────────
-# The stack's commands live under `elk:`; the bare `elk` starts the core stack.
+# The stack's commands live under `elk:`; the bare `elk` starts the core stack detached.
 # Service args use dynamic completion: `mise run elk:logs <TAB>` lists compose services.
+
+[tasks."elk:init"]
+description = "Generate Elasticsearch SSL certs and keystore if missing"
+hide = true
+skip_if = "[ -f secrets/certs/ca/ca.crt ] && [ -f secrets/keystore/elasticsearch.keystore ] && [ -f secrets/service_tokens ] && [ -f secrets/.env.kibana.token ]"
+run = [{ task = "elk:certs" }, { task = "elk:keystore" }]
 
 [tasks.elk]
 description = "Build & start the core ELK stack"
 run = '''
 docker compose up -d --build
-echo "Visit Kibana: https://localhost:${KIBANA_PORT:-5601} (user: ${ELASTIC_USERNAME:-elastic}, password from .env)"
+echo "Visit Kibana: https://127.0.0.1:${ELK_KIBANA_PORT} (user: ${ELASTIC_USERNAME}, password from .env)"
 '''
 
 [tasks."elk:setup"]
@@ -212,32 +259,64 @@ docker volume ls --filter label=com.docker.compose.project="${COMPOSE_PROJECT_NA
 echo "Removed all volumes for project: ${COMPOSE_PROJECT_NAME}"
 '''
 
+# ── 🧩 daemons (local services) ───────────────────────────────────────────────────────────────────
+# Port block for the compose stack: this project owns 19200-19209; each git worktree moves the block
+# up by a multiple of 10. All stack web endpoints serve HTTPS with self-signed certs directly, so
+# proxy = false (pitchfork's reverse proxy speaks plain HTTP to upstreams).
+[daemons_settings]
+namespace = "sherifabdlnaby-elastdocker"
+
+[daemons.init]
+task = "elk:init"
+oneshot = true
+
+[daemons.elk]
+# Any container exit is treated as a crash so pitchfork retries (up to 3 times).
+run = "docker compose up --build --abort-on-container-exit; exit 1"
+# Elasticsearch HTTPS (ELK_PORT), plus Kibana, APM, Logstash API, Beats, and ES transport ports.
+port = { auto = true, base = 19200, stride = 10 }
+ports.kibana = { auto = true, base = 19201, stride = 10 }
+ports.apm = { auto = true, base = 19202, stride = 10 }
+ports.logstash = { auto = true, base = 19203, stride = 10 }
+ports.beats = { auto = true, base = 19204, stride = 10 }
+ports.transport = { auto = true, base = 19205, stride = 10 }
+proxy = false
+depends = ["init"]
+ready_cmd = { run = 'curl -sfk -m 2 -u "$ELASTIC_USERNAME:$ELASTIC_PASSWORD" "https://127.0.0.1:$ELK_PORT/_cluster/health" >/dev/null && curl -sfk -m 2 -o /dev/null "https://127.0.0.1:$ELK_KIBANA_PORT/login"', timeout = "5m" }
+stop_signal = { signal = "SIGTERM", timeout = "30s" }
+retry = 3
+
 # ── 🪝 hooks ──────────────────────────────────────────────────────────────────────────────────────
 [hooks]
 # plain shell: a `mise run` here installs missing tools on every `cd`
-enter = '[ "$(cat "{{config_root}}/.config/mise/setup" 2>/dev/null)" = "{{vars.setup_version}}" ] || echo "⚠️  Your setup is stale, run: mise run setup" >&2'
+enter = '[ "$(cat "{{config_root}}/.config/mise/setup" 2>/dev/null)" = "$(mise config get -f "{{config_root}}" vars.setup_version)" ] || echo "⚠️  Your setup is stale, run: mise run setup" >&2'
 # install git hooks after every `mise install` (idempotent)
 postinstall = "hk install --mise"
 
 # ── 🩺 doctor checks ──────────────────────────────────────────────────────────────────────────────
-# Prerequisites mise can't install. `mise doctor project` runs them; setup and elk:setup run it first.
+# Prerequisites mise can't install. `mise doctor project` runs them; setup and elk:setup run it.
 [doctor.checks.docker]
 description = "Docker engine is running"
 run = "docker info >/dev/null 2>&1"
-hint = "Install and start a Docker engine (Docker Desktop, OrbStack, Colima), then re-run the command"
+hint = "Start your Docker engine (Docker Desktop, OrbStack, Colima), then re-run: mise run setup"
 
-[doctor.checks.compose] # blocked, not failed, while the engine is down
+[doctor.checks."docker:compose"] # blocked, not failed, while the engine is down
 description = "Docker Compose v2 plugin is installed"
 depends = "docker"
 run = "docker compose version >/dev/null 2>&1"
-hint = "Install the Docker Compose v2 plugin (https://docs.docker.com/compose/install/), then re-run the command"
+hint = "Install the Docker Compose v2 plugin (https://docs.docker.com/compose/install/), then re-run: mise run setup"
 
 # ── ⚙️ settings ───────────────────────────────────────────────────────────────────────────────────
 [settings]
-lockfile = true                     # write/commit mise.lock for reproducible installs
-minimum_release_age = "7d"          # ignore releases <7d old (supply-chain cooldown)
-disable_backends = ["asdf", "vfox"] # resolve only via verified backends
-pypi.uvx = true                     # install Python tools with uv (CI pip is too old for the cooldown's date filter)
+experimental = true # [daemons]
+lockfile = true     # write/commit mise.lock for reproducible installs
+# add windows-x64 or linux-x64-musl only when the project runs there
+lockfile_platforms = ["macos-arm64", "linux-x64", "linux-arm64"]
+minimum_release_age = "7d"
+# resolve only via verified backends
+disable_backends = ["asdf", "vfox"]
+# install Python tools with uv
+pypi.uvx = true
 
 # Use a gh/git token for tool installs to avoid GitHub API rate limits.
 github.gh_cli_tokens = true
