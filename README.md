@@ -108,7 +108,7 @@ Filebeat automatically discovers containers, parses logs, and ships them to Elas
 
 ## Requirements
 
-- [Docker 20.05 or higher](https://docs.docker.com/install/) with Docker Compose v2 (checked by `mise run setup`)
+- [Docker 20.05 or higher](https://docs.docker.com/install/) with Docker Compose v2
 - 4GB RAM (For Windows and macOS make sure Docker's VM has 4GB+ memory.)
 - [mise](https://mise.jdx.dev) 2026.12.14 or newer. All stack and dev commands are mise tasks.
 
@@ -134,70 +134,43 @@ Confirm your install is healthy:
 mise doctor
 ```
 
-In a new clone it can say that the config files are not trusted. That is normal: `mise run setup` trusts them.
+In a new clone it can say that the config files are not trusted. That is normal: the first `mise run` trusts them.
 
 </details>
 
 ## Setup
 
-1. Clone the repository and run the one-time setup:
+1. Clone the repository
 
     ```bash
     git clone https://github.com/sherifabdlnaby/elastdocker.git
     cd elastdocker
-    mise run setup
     ```
 
-   `mise run setup` trusts the config, installs the pinned tools (git hooks self-install via `postinstall`), registers the local stack daemon, and checks prerequisites (`mise doctor project`: Docker engine + Compose v2). `mise run dev` stops with the command to run when setup is missing or stale.
+2. Initialize the Elasticsearch keystore and the self-signed TLS certificates
+
+    ```bash
+    mise run elk:setup
+    ```
 
    > **For Linux Docker hosts only.** By default virtual memory [is not enough](https://www.elastic.co/guide/en/elasticsearch/reference/current/vm-max-map-count.html), so run as root: `sysctl -w vm.max_map_count=262144`
 
-2. Start the Elastic Stack locally:
+3. Start the Elastic Stack
 
     ```bash
-    mise run dev       # alias: mise run dev:up (generates certs/keystore on first run)
+    mise run elk       # <OR>  docker compose up -d
     ```
 
-   This runs fast checks (`mise run doctor`), generates Elasticsearch TLS certificates and keystore if missing, builds and starts the core stack in the background via mise daemons, and prints `mise run dev:status` with the bound ports. It is safe to run again, and the containers keep running after you close your terminal.
-
-   | Command                     | What it does                                                                  |
-   | --------------------------- | ----------------------------------------------------------------------------- |
-   | `mise run dev`              | Generate certs/keystore if missing, start the core stack, and show its status |
-   | `mise run dev:status`       | Show daemon state and Docker Compose service ports                            |
-   | `mise run dev:logs [name…]` | Follow logs (add `-n 50` to skip old lines); Ctrl+C closes them               |
-   | `mise run dev:down`         | Stop the stack (volume data is kept)                                          |
-   | `mise run dev:reset elk`    | Stop the stack and delete its Compose volumes (asks first)                    |
-   | `mise run doctor`           | Run the fast checks that `mise run dev` runs first                            |
-
-3. Visit Kibana at [https://localhost:5601](https://localhost:5601) or `https://<your_public_ip>:5601` (with bare `docker compose up -d`; under `mise run dev`, Kibana is at `https://127.0.0.1:$ELK_KIBANA_PORT`, default `19201`, Elasticsearch at `https://127.0.0.1:$ELK_PORT`, default `19200`, and APM Server at `https://127.0.0.1:$ELK_APM_PORT`, default `19202`).
+4. Visit Kibana at [https://localhost:5601](https://localhost:5601) or `https://<your_public_ip>:5601`
 
    Default Username: `elastic`, Password: `changeme`
 
-   > - Notice that Elasticsearch, Kibana, and APM Server serve HTTPS directly with self-signed certificates (`proxy = false`), so write `https://` in the browser and pass `--insecure` (or `--cacert secrets/certs/ca/ca.crt`) to `curl`.
-   > - A bare `docker compose up -d` (with `.env`, no mise) publishes default ports (`9200`, `9300`, `5601`, `8200`, `5044`, `9600`) on all interfaces and uses the `elastic` network. Under mise (`mise run dev` or `mise run elk`), ports come from `ELK_PORT`, `ELK_KIBANA_PORT`, `ELK_APM_PORT`, `ELK_LOGSTASH_PORT`, `ELK_BEATS_PORT`, and `ELK_TRANSPORT_PORT` on `127.0.0.1` (run `mise run dev:status` to see the active ports for this checkout).
-   > - Modify `.env` for your stack settings (`ELASTIC_PASSWORD`, `ELASTICSEARCH_HEAP`, `LOGSTASH_HEAP`, `ELK_VERSION`), then run `mise run elk:setup` and restart with `mise run dev:down && mise run dev`.
+   > - Elasticsearch, Kibana, and APM Server serve HTTPS with self-signed certificates, so write `https://` in the browser and pass `--insecure` (or `--cacert secrets/certs/ca/ca.crt`) to `curl`.
+   > - Modify `.env` for your needs, most importantly `ELASTIC_PASSWORD`, the password of the superuser `elastic`, and `ELASTICSEARCH_HEAP` and `LOGSTASH_HEAP`. Then run `mise run elk:setup` again and restart the stack.
 
-   Whatever your host (e.g. AWS EC2, Azure, DigitalOcean, or an on-premise server), once you expose your host to the network with a bare `docker compose up -d`, ELK components are accessible on their default ports (`9200`, `5601`, `8200`). Since the enabled TLS uses a self-signed certificate, terminate public traffic using your signed certificates.
-
-   To start ingesting host container logs, run `mise run elk:collect-docker-logs`. To regenerate certs and keystore at any time, run `mise run elk:setup`.
-
-### Many checkouts at once
-
-Each git worktree runs its own isolated stack with its own `COMPOSE_PROJECT_NAME`, Docker network, volumes, and ports (shifted by 10 per worktree from `19200-19209`). In a new worktree:
-
-```sh
-mise run setup
-mise run dev
-```
-
-Before you delete a worktree, stop its daemon and remove its containers and volumes:
-
-```sh
-mise run dev:down
-mise x -- docker compose down --volumes
-```
-
-After removing old worktrees, run `mise daemons prune` (`mise daemons prune --yes` without a terminal) to remove stale daemon registrations.
+> Whatever your host (e.g. AWS EC2, Azure, DigitalOcean, or an on-premise server), once you expose it to the network, the ELK components are accessible on their ports (`9200`, `5601`, `8200`). The enabled TLS uses a self-signed certificate, so terminate public traffic using your signed certificates.
+>
+> To start ingesting your host's container logs, run `mise run elk:collect-docker-logs`.
 
 ### Additional Commands
 
@@ -517,11 +490,48 @@ mise run setup  # install pinned tools, register daemons, check prerequisites; g
 
 Setup runs `mise doctor project` before stamping setup, checking prerequisites mise can't install (a running Docker engine and Compose v2) and printing how to fix any that fail. Run `mise doctor project` anytime to diagnose your machine.
 
-Everyday commands:
+### Run a development stack
+
+```bash
+mise run dev    # alias: mise run dev:up
+```
+
+This starts a second, isolated core stack for work on this repo, in the background. It generates the certificates and the keystore when they are missing, and prints the status with the ports. It is safe to run again. The stack of `mise run elk` can keep running: `dev` has its own containers, network, volumes and ports, on `127.0.0.1` only. `dev` leaves a running stack as it is: after you edit `mise.toml` or `docker-compose.yml`, run `mise run dev:down`, then `mise run dev`.
+
+| Command                     | What it does                                                                  |
+| --------------------------- | ----------------------------------------------------------------------------- |
+| `mise run dev`              | Start the development stack and show its status                               |
+| `mise run dev:status`       | Show daemon state and Docker Compose service ports                            |
+| `mise run dev:logs [name…]` | Follow logs (add `-n 50` to skip old lines); Ctrl+C closes them               |
+| `mise run dev:down`         | Stop the stack (volume data is kept)                                          |
+| `mise run dev:reset elk`    | Stop the stack and delete its Compose volumes (asks first)                    |
+| `mise run doctor`           | Run the fast checks that `mise run dev` runs first                            |
+
+In the main checkout Elasticsearch is at `https://127.0.0.1:19200`, Kibana at `https://127.0.0.1:19201` and APM Server at `https://127.0.0.1:19202`. mise exports the ports as `ELK_PORT`, `ELK_KIBANA_PORT` and `ELK_APM_PORT`.
+
+### Many checkouts at once
+
+Each git worktree runs its own isolated stack with its own `COMPOSE_PROJECT_NAME`, Docker network, volumes, and ports (shifted by 10 per worktree from `19200-19209`). In a new worktree:
+
+```sh
+mise run setup
+mise run dev
+```
+
+Before you delete a worktree, stop its daemon and remove its containers and volumes:
+
+```sh
+mise run dev:down
+mise x -- docker compose down --volumes
+```
+
+After removing old worktrees, run `mise daemons prune` (`mise daemons prune --yes` without a terminal) to remove stale daemon registrations.
+
+### Everyday commands
 
 | Command                            | What it does                                                       |
 |------------------------------------|-------------------------------------------------------------------|
-| `mise run dev` (alias `dev:up`)    | Start the local ELK stack in the background and show its status.  |
+| `mise run dev` (alias `dev:up`)    | Start the isolated development stack and show its status.         |
 | `mise run check` (alias `lint`)    | Run every linter/formatter/validator. Add `--fix` to auto-fix.    |
 | `mise run test`                    | Run fast local tests (smoke test runs in CI).                     |
 | `mise tasks`                       | List all tasks (`dev`, `elk`, `elk:down`, `elk:logs`, …).         |

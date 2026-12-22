@@ -1,4 +1,4 @@
-# Boots the full Elastic Stack the same way local dev does (`mise run setup && mise run dev`),
+# Boots the full Elastic Stack the same way a user does (`mise run elk:setup && mise run elk`),
 # then smoke-tests that Elasticsearch and Kibana come up. Also scans the locally-built Elasticsearch
 # image with Trivy and uploads the findings to the Security tab.
 name: Smoke Test
@@ -55,29 +55,15 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }} # so tool installs don't hit API rate limits
 
-      # Same tasks local dev runs: register daemons, generate certs + keystore, then build & start the core stack.
+      # Same tasks a user runs: generate certs + keystore, then build & start the core stack.
       - name: Build & Deploy
-        run: mise run setup && mise run dev
+        run: mise run elk:setup && mise run elk
 
       - name: Test Elasticsearch
-        run: |
-          mise x -- timeout 240s sh <<'EOF'
-          until curl -sfk -u "$ELASTIC_USERNAME:$ELASTIC_PASSWORD" "https://127.0.0.1:$ELK_PORT"; do
-            echo "Elasticsearch Not Up, Retrying..."
-            sleep 3
-          done
-          EOF
-          echo 'Elasticsearch is up'
+        run: timeout 240s sh -c "until curl https://elastic:changeme@localhost:9200 --insecure --silent; do echo 'Elasticsearch Not Up, Retrying...'; sleep 3; done" && echo 'Elasticsearch is up'
 
       - name: Test Kibana
-        run: |
-          mise x -- timeout 240s sh <<'EOF'
-          until curl -sfk -I "https://127.0.0.1:$ELK_KIBANA_PORT"; do
-            echo "Kibana Not Ready, Retrying..."
-            sleep 3
-          done
-          EOF
-          echo 'Kibana is up'
+        run: timeout 240s sh -c "until curl https://localhost:5601 --insecure --silent -I; do echo 'Kibana Not Ready, Retrying...'; sleep 3; done" && echo 'Kibana is up'
 
       # Resolve the built image tag from the committed .env (ELK_VERSION rots otherwise).
       - name: Resolve scan image
