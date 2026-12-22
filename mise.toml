@@ -43,6 +43,9 @@ ELK_NETWORK_NAME = "{{ config_root | basename | slugify }}-{{ config_root | hash
 # bump to nudge contributors (via the enter hook and doctor:setup) to re-run `mise run setup`
 setup_version = "3"
 
+# docker compose without the dev stack's name, network and ports, which [env] and [daemons] export: .env sets them
+elk_compose = "env -u COMPOSE_PROJECT_NAME -u ELK_BIND_ADDR -u ELK_NETWORK_NAME -u ELK_PORT -u ELK_KIBANA_PORT -u ELK_APM_PORT -u ELK_LOGSTASH_PORT -u ELK_BEATS_PORT -u ELK_TRANSPORT_PORT docker compose"
+
 # docker compose file sets (used by the stack tasks below)
 compose_all = "-f docker-compose.yml -f docker-compose.monitor.yml -f docker-compose.nodes.yml -f docker-compose.logs.yml"
 compose_monitoring = "-f docker-compose.yml -f docker-compose.monitor.yml"
@@ -136,18 +139,22 @@ rm -rf "$dir"
 '''
 
 # ── 🐳 ELK stack ──────────────────────────────────────────────────────────────────────────────────
-# The stack's commands live under `elk:`; the bare `elk` starts the core stack detached.
+# The users' stack lives under `elk:`; the bare `elk` starts the core stack. It is the stack of a bare `docker compose`:
+# .env's project name, volumes, network and ports. `dev` runs a separate, isolated one.
 # Service args use dynamic completion: `mise run elk:logs <TAB>` lists compose services.
+
+[tasks.elk]
+description = "Build & start the core ELK stack"
+run = '''
+{{vars.elk_compose}} up -d --build
+echo "Visit Kibana: https://localhost:${KIBANA_PORT:-5601} (user: ${ELASTIC_USERNAME:-elastic}, password from .env)"
+'''
 
 [tasks."elk:init"]
 description = "Generate Elasticsearch SSL certs and keystore if missing"
 hide = true
 skip_if = "[ -f secrets/certs/ca/ca.crt ] && [ -f secrets/keystore/elasticsearch.keystore ] && [ -f secrets/service_tokens ] && [ -f secrets/.env.kibana.token ]"
 run = [{ task = "elk:certs" }, { task = "elk:keystore" }]
-
-[tasks.elk]
-description = "Build & start the core ELK stack (via mise run dev)"
-run = [{ task = "dev" }]
 
 [tasks."elk:setup"]
 description = "Check prerequisites, then generate Elasticsearch SSL certs + keystore (run once before first start)"
@@ -168,7 +175,7 @@ run = "docker compose {{vars.compose_setup}} run --rm keystore"
 [tasks."elk:keystore:upgrade"]
 description = "Upgrade the Elasticsearch keystore when Elasticsearch moves to a newer Java (stop the stack first)"
 run = '''
-if [ -n "$(docker compose ps -q)" ]; then
+if [ -n "$({{vars.elk_compose}} ps -q)$(docker compose ps -q)" ]; then
   echo "Please stop all running containers before upgrading the keystore." >&2
   exit 1
 fi
@@ -177,21 +184,19 @@ docker compose {{vars.compose_setup}} run --rm upgrade-keystore
 
 [tasks."elk:all"]
 description = "Build & start ELK plus the monitoring services"
-run = [{ task = "dev" }, { task = "elk:monitoring" }]
+run = "{{vars.elk_compose}} {{vars.compose_all}} up -d --build {{vars.elk_main_services}}"
 
-# Optional compose overlays (monitor, nodes, logs) stay outside [daemons.elk], which manages only
-# the core docker-compose.yml stack; --no-deps attaches them without recreating daemon containers.
 [tasks."elk:monitoring"]
 description = "Start the monitoring services (Prometheus exporters + Metricbeat)"
-run = "docker compose {{vars.compose_monitoring}} up -d --build --no-deps {{vars.elk_monitoring}}"
+run = "{{vars.elk_compose}} {{vars.compose_monitoring}} up -d --build {{vars.elk_monitoring}}"
 
 [tasks."elk:nodes"]
 description = "Start two extra Elasticsearch nodes"
-run = "docker compose {{vars.compose_nodes}} up -d --build --no-deps {{vars.elk_nodes}}"
+run = "{{vars.elk_compose}} {{vars.compose_nodes}} up -d --build {{vars.elk_nodes}}"
 
 [tasks."elk:collect-docker-logs"]
 description = "Start Filebeat to ship host Docker logs into ELK"
-run = "docker compose {{vars.compose_logging}} up -d --build --no-deps {{vars.elk_log_collection}}"
+run = "{{vars.elk_compose}} {{vars.compose_logging}} up -d --build {{vars.elk_log_collection}}"
 
 [tasks."elk:build"]
 description = "Build stack images (default: all services)"
@@ -199,15 +204,15 @@ usage = '''
 arg "[service]" var=#true help="service(s) to build (default: all)"
 complete "service" run="./.config/mise/completion/services.sh"
 '''
-run = "docker compose {{vars.compose_all}} build ${usage_service:-{{vars.elk_all_services}}}"
+run = "{{vars.elk_compose}} {{vars.compose_all}} build ${usage_service:-{{vars.elk_all_services}}}"
 
 [tasks."elk:ps"]
 description = "Show running stack containers"
-run = "docker compose {{vars.compose_all}} ps"
+run = "{{vars.elk_compose}} {{vars.compose_all}} ps"
 
 [tasks."elk:images"]
 description = "Show stack images"
-run = "docker compose {{vars.compose_all}} images {{vars.elk_all_services}}"
+run = "{{vars.elk_compose}} {{vars.compose_all}} images {{vars.elk_all_services}}"
 
 [tasks."elk:logs"]
 description = "Tail stack logs (default: all services)"
@@ -215,7 +220,7 @@ usage = '''
 arg "[service]" var=#true help="service(s) to tail (default: all)"
 complete "service" run="./.config/mise/completion/services.sh"
 '''
-run = "docker compose {{vars.compose_all}} logs --follow --tail=1000 ${usage_service:-{{vars.elk_all_services}}}"
+run = "{{vars.elk_compose}} {{vars.compose_all}} logs --follow --tail=1000 ${usage_service:-{{vars.elk_all_services}}}"
 
 [tasks."elk:stop"]
 description = "Stop stack containers (default: all services)"
@@ -223,10 +228,7 @@ usage = '''
 arg "[service]" var=#true help="service(s) to stop (default: all)"
 complete "service" run="./.config/mise/completion/services.sh"
 '''
-run = '''
-[ -n "${usage_service:-}" ] || mise daemons stop elk
-docker compose {{vars.compose_all}} stop ${usage_service:-{{vars.elk_all_services}}}
-'''
+run = "{{vars.elk_compose}} {{vars.compose_all}} stop ${usage_service:-{{vars.elk_all_services}}}"
 
 [tasks."elk:restart"]
 description = "Restart stack containers (default: all services)"
@@ -234,11 +236,11 @@ usage = '''
 arg "[service]" var=#true help="service(s) to restart (default: all)"
 complete "service" run="./.config/mise/completion/services.sh"
 '''
-run = "docker compose {{vars.compose_all}} restart ${usage_service:-{{vars.elk_all_services}}}"
+run = "{{vars.elk_compose}} {{vars.compose_all}} restart ${usage_service:-{{vars.elk_all_services}}}"
 
 [tasks."elk:down"]
 description = "Stop and remove stack containers (keeps volume data)"
-run = ["mise daemons stop elk", "docker compose {{vars.compose_all}} down"]
+run = "{{vars.elk_compose}} {{vars.compose_all}} down"
 
 [tasks."elk:rm"]
 description = "Remove stack containers (default: all services)"
@@ -247,17 +249,17 @@ usage = '''
 arg "[service]" var=#true help="service(s) to remove (default: all)"
 complete "service" run="./.config/mise/completion/services.sh"
 '''
-run = "docker compose {{vars.compose_all}} rm -f ${usage_service:-{{vars.elk_all_services}}}"
+run = "{{vars.elk_compose}} {{vars.compose_all}} rm -f ${usage_service:-{{vars.elk_all_services}}}"
 
 [tasks."elk:prune"]
 description = "Remove containers AND delete the stack's volume data (irreversible)"
 confirm = "Delete ALL ELK containers and volume data? This cannot be undone."
 run = '''
-mise daemons stop elk
-docker compose {{vars.compose_all}} stop {{vars.elk_all_services}}
-docker compose {{vars.compose_all}} rm -f {{vars.elk_all_services}}
-docker volume ls --filter label=com.docker.compose.project="${COMPOSE_PROJECT_NAME}" --format '{% raw %}{{ .Name }}{% endraw %}' | xargs -r docker volume rm 2>/dev/null || true
-echo "Removed all volumes for project: ${COMPOSE_PROJECT_NAME}"
+{{vars.elk_compose}} {{vars.compose_all}} stop {{vars.elk_all_services}}
+{{vars.elk_compose}} {{vars.compose_all}} rm -f {{vars.elk_all_services}}
+project=$({{vars.elk_compose}} config --format json | jq -r .name)
+docker volume ls --filter label=com.docker.compose.project="$project" --format '{% raw %}{{ .Name }}{% endraw %}' | xargs -r docker volume rm 2>/dev/null || true
+echo "Removed all volumes for project: $project"
 '''
 
 # ── 🧩 daemons (local services) ───────────────────────────────────────────────────────────────────
@@ -272,9 +274,8 @@ task = "elk:init"
 oneshot = true
 
 [daemons.elk]
-# Docker restarts a container that crashes (`restart: unless-stopped`), so `elk:stop` and `elk:restart` can act on one
-# service. `up` ends when every container stopped: any end but `mise daemons stop` is a crash, so pitchfork retries.
-run = "docker compose up --build; exit 1"
+# Any container exit is treated as a crash so pitchfork retries (up to 3 times).
+run = "docker compose up --build --abort-on-container-exit; exit 1"
 # Elasticsearch HTTPS (ELK_PORT), plus Kibana, APM, Logstash API, Beats, and ES transport ports.
 port = { auto = true, base = 19200, stride = 10 }
 ports.kibana = { auto = true, base = 19201, stride = 10 }
