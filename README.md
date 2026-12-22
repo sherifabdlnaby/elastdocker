@@ -116,9 +116,10 @@ Filebeat automatically discovers containers, parses logs, and ships them to Elas
 <summary><b>Install mise (first time on this machine)</b></summary>
 
 ```sh
-brew install mise                   # macOS / Linux (Homebrew)
-# or: apt install mise · dnf install mise · pacman -S mise · winget install jdx.mise
+brew install mise  # macOS / Linux (Homebrew); on Windows: winget install jdx.mise
 ```
+
+Without Homebrew, follow the [installation docs](https://mise.jdx.dev/installing-mise.html). On apt and dnf, you add mise's package repository first.
 
 Activate mise in your shell and restart it:
 
@@ -133,7 +134,7 @@ Confirm your install is healthy:
 mise doctor
 ```
 
-In a new clone it can say that the config files are not trusted. That is normal: `mise run setup` trusts them. See the [installation docs](https://mise.jdx.dev/installing-mise.html) for other shells and Windows.
+In a new clone it can say that the config files are not trusted. That is normal: `mise run setup` trusts them.
 
 </details>
 
