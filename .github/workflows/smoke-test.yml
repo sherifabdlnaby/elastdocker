@@ -1,4 +1,4 @@
-# Boots the full Elastic Stack the same way local dev does (`mise run elk:setup && mise run elk`),
+# Boots the full Elastic Stack the same way a user does (`mise run elk:setup && mise run elk`),
 # then smoke-tests that Elasticsearch and Kibana come up. Also scans the locally-built Elasticsearch
 # image with Trivy and uploads the findings to the Security tab.
 name: Smoke Test
@@ -48,14 +48,14 @@ jobs:
       - name: Setup mise
         uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
         with:
-          version: "2026.10.24" # pin mise itself, not just the action
+          version: "2026.12.14" # pin mise itself, not just the action
           install: true
           cache: false # see the step above
           experimental: true
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }} # SO tool installs don't hit API rate limits
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }} # so tool installs don't hit API rate limits
 
-      # Same tasks local dev runs: generate certs + keystore, then build & start the core stack.
+      # Same tasks a user runs: generate certs + keystore, then build & start the core stack.
       - name: Build & Deploy
         run: mise run elk:setup && mise run elk
 
@@ -83,6 +83,6 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }} # Trivy DB pulls, avoid anonymous rate limits
 
       - name: Upload SARIF
-        uses: github/codeql-action/upload-sarif@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
           sarif_file: trivy-results.sarif

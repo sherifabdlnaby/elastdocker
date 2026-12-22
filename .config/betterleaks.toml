@@ -1,17 +1,21 @@
-# betterleaks config (gitleaks-compatible). Keep the built-in rules; allowlist false positives.
+# betterleaks v2 config: keep built-in rules and filter out intentional placeholder defaults.
 # Docs: https://github.com/betterleaks/betterleaks
-[extend]
-useDefault = true
 
-[allowlist]
 # `.env` holds intentional placeholder defaults (changeme, not-real keys), not real secrets.
-paths = [
-  '''(^|/)\.env$''',
-]
-# regexes = ['''EXAMPLE_KEY''']
-stopwords = [
+prefilter = '''
+matchesAny(attributes["path"], [
+  `(^|/)\.env$`,
+])
+'''
+
+filter = '''
+containsAny(finding["secret"], [
   "changeme",
   "nottherealid",
   "notherealsecret",
   "secrettokengoeshere",
-]
+])
+'''
+
+[extend]
+useDefault = true

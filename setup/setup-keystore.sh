@@ -36,8 +36,8 @@ echo "KIBANA_SERVICE_ACCOUNT_TOKEN=$TOKEN" >$OUTPUT_KIBANA_TOKEN
 
 # Replace current Keystore
 if [ -f "$OUTPUT_KEYSTORE" ]; then
-	echo "Remove old elasticsearch.keystore"
-	rm $OUTPUT_KEYSTORE
+  echo "Remove old elasticsearch.keystore"
+  rm $OUTPUT_KEYSTORE
 fi
 
 echo "Saving new elasticsearch.keystore"
@@ -47,8 +47,8 @@ chmod 0644 $OUTPUT_KEYSTORE
 
 # Replace current Service Tokens File
 if [ -f "$OUTPUT_SERVICE_TOKENS" ]; then
-	echo "Remove old service_tokens file"
-	rm $OUTPUT_SERVICE_TOKENS
+  echo "Remove old service_tokens file"
+  rm $OUTPUT_SERVICE_TOKENS
 fi
 
 echo "Saving new service_tokens file"

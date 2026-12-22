@@ -1,0 +1,7 @@
+# ryl config: structural YAML checks only.
+# Docs: https://github.com/owenlamont/ryl
+
+[lint.rules]
+anchors = "enable"
+indentation = "enable"
+key-duplicates = "enable"

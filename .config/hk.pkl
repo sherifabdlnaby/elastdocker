@@ -1,7 +1,6 @@
 // Git hooks for hk. Tools come from mise (mise.toml); `mise run check` drives this.
-// Both URLs pin the hk version; keep them equal to the hk in mise.toml [tools] and bump them together.
-amends "package://github.com/jdx/hk/releases/download/v2.8.1/hk@2.8.1#/Config.pkl"
-import "package://github.com/jdx/hk/releases/download/v2.8.1/hk@2.8.1#/Builtins.pkl"
+amends "hk:/Config.pkl"
+import "hk:/Builtins.pkl"
 
 // Repo-wide ignores: committed paths only (.gitignore is already honored). Per-step `exclude` stacks on top.
 local commonIgnores =
@@ -20,14 +19,17 @@ local function withFlag(spec: CommandSpec, bin: String, flag: String): CommandSp
 }
 
 // Gates by moment; each step lives in exactly one tier, hooks below only compose tiers.
-// `check` mounts the union: the repo's full contract and the only hook CI runs.
+// `check` mounts the lint union: every lint gate, and the only hook CI runs. Tests stay out (testGates).
 
 // Commit gates: run on every commit. File-scoped, fast, auto-fixable.
 local commitGates: Mapping<String, Step> = new Mapping<String, Step> {
   // A typo in hk.pkl leaves a step that checks nothing and passes.
-  ["hk-validate"] {
-    glob = ".config/hk.pkl"
-    check = "hk validate --deny-warnings"
+  ["hk-validate"] = Builtins.hk_validate
+  // A [tools] change without `mise lock` fails here, not later at a locked install in CI.
+  ["mise-lock"] {
+    glob = List("mise.toml", "mise.lock")
+    // stdout is one line per tool and platform, which pushes the error and its hint out of view
+    check = "mise lock --check >/dev/null"
   }
 
   // mise + repo hygiene
@@ -52,26 +54,11 @@ local commitGates: Mapping<String, Step> = new Mapping<String, Step> {
   ["hadolint"] = Builtins.hadolint
 
   // config formats
-  ["yamllint"] = (Builtins.yamllint) { env { ["YAMLLINT_CONFIG_FILE"] = ".config/yamllint.yml" } }
+  ["ryl"] = Builtins.ryl // auto-discovers .config/ryl.toml
   ["taplo"] = Builtins.taplo
 
-  // GitHub Actions
-  ["jactionlint"] = Builtins.jactionlint
-  ["zizmor"] = Builtins.zizmor
-  // pinact resolves Action tags to SHAs via the GitHub API, so it needs a token or it hits the
-  // anonymous rate limit. Prefer $GITHUB_TOKEN (CI injects it); locally fall back to the dev's `gh`
-  // login. gh missing/not-logged-in -> empty token, so pinact runs unauthenticated (rate-limited)
-  // instead of failing the commit. hk `env` values are static, so a `sh -c` prefix resolves the token
-  // at run time and `exec`s the builtin's own argv unchanged. Needs `gh` on PATH (system or [tools]).
-  ["pinact"] = (Builtins.pinact) {
-    prefix =
-      List(
-        "sh",
-        "-c",
-        #"PINACT_GITHUB_TOKEN="${GITHUB_TOKEN:-$(gh auth token 2>/dev/null || true)}" exec "$@""#,
-        "sh",
-      )
-  }
+  // GitHub Actions (workflow correctness, security audit, and SHA-pinning offline)
+  ["arbitre"] = Builtins.arbitre
 
   // markdown + links
   ["rumdl"] = Builtins.rumdl // auto-discovers .config/rumdl.toml
@@ -83,20 +70,25 @@ local commitGates: Mapping<String, Step> = new Mapping<String, Step> {
     check_diff = withFlag(Builtins.typos.check_diff, "typos", "--config=.config/typos.toml")
     fix = withFlag(Builtins.typos.fix, "typos", "--config=.config/typos.toml")
   }
-  // betterleaks never auto-discovers its config; only BETTERLEAKS_CONFIG loads it
-  ["betterleaks"] = (Builtins.betterleaks) { env { ["BETTERLEAKS_CONFIG"] = ".config/betterleaks.toml" } }
+  ["betterleaks"] = (Builtins.betterleaks) { config = ".config/betterleaks.toml" }
 }
 
 // Push gates: run before a push. Slower or branch-scoped checks that would drag the commit loop.
 // Logic lives in mise tasks (runnable standalone, identical in CI); steps here only route to them.
-local pushGates: Mapping<String, Step> = new Mapping<String, Step> {
-// ["test"] { check = "mise run test" }
+local pushGates: Mapping<String, Step> = new Mapping<String, Step> {}
+
+// Test gates: run before a push. Tests are not lint, so they stay out of `check`; CI runs tests itself.
+local testGates: Mapping<String, Step> = new Mapping<String, Step> {
+  ["test"] { check = "mise run test" }
 }
 
 exclude = commonIgnores
 
+// pre-commit fix steps run in parallel: re-run a check whose file a later fixer rewrote.
+recheck_after_fix = true
+
 hooks {
-  // `hk check` / `mise run check`: the union, everything this repo enforces, and the only
+  // `hk check` / `mise run check`: the lint union, every lint gate, and the only
   // hook CI runs. Read-only; `--fix` applies to the tree and never stages. No `fix` hook:
   // `hk check --fix` is the one write entry point, so there is no second mapping to keep in sync.
   ["check"] {
@@ -114,9 +106,25 @@ hooks {
     steps = commitGates
   }
 
-  // `git push`: push gates only (every commit already passed the commit gates). Best-effort
-  // locally (`--no-verify` skips); CI's union run is the authoritative gate.
+  // `git push`: push gates and tests (every commit already passed the commit gates). Best-effort
+  // locally (`--no-verify` skips); CI is the authoritative gate.
   ["pre-push"] {
-    steps = pushGates
+    steps {
+      ...pushGates
+      ...testGates
+      // Scan pushed commit history to catch a secret a later commit removed (requires a ref range,
+      // so `check` keeps the file scan).
+      ["betterleaks-commits"] = (Builtins.betterleaks) {
+        scan = "commits"
+        config = ".config/betterleaks.toml"
+      }
+    }
+  }
+
+  // Commit message ({{commit_msg_file}}): no-op.
+  ["commit-msg"] {
+    steps {
+    // ["conventional-commit"] = Builtins.check_conventional_commit
+    }
   }
 }

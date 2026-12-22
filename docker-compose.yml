@@ -1,7 +1,7 @@
 # To Join any other app setup using another network, change name and set external = true
 networks:
   default:
-    name: elastic
+    name: ${ELK_NETWORK_NAME:-elastic}
     external: false
 
 # will contain all elasticsearch data.
@@ -36,6 +36,7 @@ services:
       args:
         ELK_VERSION: ${ELK_VERSION}
     restart: unless-stopped
+    init: true
     environment:
       ELASTIC_USERNAME: ${ELASTIC_USERNAME}
       ELASTIC_PASSWORD: ${ELASTIC_PASSWORD}
@@ -66,8 +67,8 @@ services:
       - source: elasticsearch.key
         target: /usr/share/elasticsearch/config/certs/elasticsearch.key
     ports:
-      - "${ELASTICSEARCH_PORT}:${ELASTICSEARCH_PORT}"
-      - "9300:9300"
+      - "${ELK_BIND_ADDR:+${ELK_BIND_ADDR}:}${ELK_PORT:-${ELASTICSEARCH_PORT}}:${ELASTICSEARCH_PORT}"
+      - "${ELK_BIND_ADDR:+${ELK_BIND_ADDR}:}${ELK_TRANSPORT_PORT:-9300}:9300"
     ulimits:
       memlock:
         soft: -1
@@ -85,6 +86,7 @@ services:
       args:
         ELK_VERSION: $ELK_VERSION
     restart: unless-stopped
+    init: true
     volumes:
       - ./logstash/config/logstash.yml:/usr/share/logstash/config/logstash.yml:ro
       - ./logstash/config/pipelines.yml:/usr/share/logstash/config/pipelines.yml:ro
@@ -98,8 +100,8 @@ services:
       ELASTICSEARCH_HOST_PORT: https://${ELASTICSEARCH_HOST}:${ELASTICSEARCH_PORT}
       LS_JAVA_OPTS: "-Xmx${LOGSTASH_HEAP} -Xms${LOGSTASH_HEAP} -Dlog4j2.formatMsgNoLookups=true"
     ports:
-      - "5044:5044"
-      - "9600:9600"
+      - "${ELK_BIND_ADDR:+${ELK_BIND_ADDR}:}${ELK_BEATS_PORT:-5044}:5044"
+      - "${ELK_BIND_ADDR:+${ELK_BIND_ADDR}:}${ELK_LOGSTASH_PORT:-9600}:9600"
     healthcheck:
       test: ["CMD", "curl", "-s", "-XGET", "http://127.0.0.1:9600"]
 
@@ -110,6 +112,7 @@ services:
       args:
         ELK_VERSION: $ELK_VERSION
     restart: unless-stopped
+    init: true
     volumes:
       - ./kibana/config/:/usr/share/kibana/config:ro
     environment:
@@ -130,7 +133,7 @@ services:
       - source: kibana.key
         target: /certs/kibana.key
     ports:
-      - "${KIBANA_PORT}:${KIBANA_PORT}"
+      - "${ELK_BIND_ADDR:+${ELK_BIND_ADDR}:}${ELK_KIBANA_PORT:-${KIBANA_PORT}}:${KIBANA_PORT}"
 
   apm-server:
     image: ${APM_SERVER_IMAGE_NAME}:${ELK_VERSION}
@@ -139,6 +142,7 @@ services:
       args:
         ELK_VERSION: $ELK_VERSION
     restart: unless-stopped
+    init: true
     volumes:
       - ./apm-server/config/apm-server.yml:/usr/share/apm-server/apm-server.yml:ro
     environment:
@@ -148,7 +152,7 @@ services:
       ELASTIC_APM_SECRET_TOKEN: ${ELASTIC_APM_SECRET_TOKEN}
       APMSERVER_PORT: ${APMSERVER_PORT}
     ports:
-      - "${APMSERVER_PORT}:${APMSERVER_PORT}"
+      - "${ELK_BIND_ADDR:+${ELK_BIND_ADDR}:}${ELK_APM_PORT:-${APMSERVER_PORT}}:${APMSERVER_PORT}"
     secrets:
       - source: elastic.ca
         target: /certs/ca.crt
