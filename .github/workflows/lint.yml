@@ -154,6 +154,7 @@ jobs:
             const MARKER = '<!-- mise-lint -->';
             const BOT = 'github-actions[bot]';
             const failed = process.env.OUTCOME === 'failure';
+            const passed = process.env.OUTCOME === 'success';
 
             const comments = await github.paginate(github.rest.issues.listComments, { owner, repo, issue_number });
             const existing = comments.find((c) => c.user.login === BOT && (c.body || '').includes(MARKER));
@@ -171,6 +172,6 @@ jobs:
               ].join('\n');
               if (existing) await github.rest.issues.updateComment({ owner, repo, comment_id: existing.id, body });
               else await github.rest.issues.createComment({ owner, repo, issue_number, body });
-            } else if (existing) {
+            } else if (passed && existing) {
               await github.rest.issues.deleteComment({ owner, repo, comment_id: existing.id });
             }
