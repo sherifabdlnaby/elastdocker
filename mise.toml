@@ -59,8 +59,7 @@ elk_main_services = "{{vars.elk_services}} {{vars.elk_monitoring}}"
 elk_all_services = "{{vars.elk_main_services}} {{vars.elk_nodes}} {{vars.elk_log_collection}}"
 
 # ── ▶️ tasks ──────────────────────────────────────────────────────────────────────────────────────
-# Shared tasks live in .config/mise/tasks/shared.toml: dev, dev:*, doctor, doctor:*, setup:*.
-# `mise tasks` lists them all.
+# Tasks shared with other repos are in .config/mise/tasks/shared.toml. `mise tasks` lists them all.
 [task_config]
 includes = [".config/mise/tasks"]
 
@@ -224,7 +223,10 @@ usage = '''
 arg "[service]" var=#true help="service(s) to stop (default: all)"
 complete "service" run="./.config/mise/completion/services.sh"
 '''
-run = "docker compose {{vars.compose_all}} stop ${usage_service:-{{vars.elk_all_services}}}"
+run = '''
+[ -n "${usage_service:-}" ] || mise daemons stop elk
+docker compose {{vars.compose_all}} stop ${usage_service:-{{vars.elk_all_services}}}
+'''
 
 [tasks."elk:restart"]
 description = "Restart stack containers (default: all services)"
@@ -236,7 +238,7 @@ run = "docker compose {{vars.compose_all}} restart ${usage_service:-{{vars.elk_a
 
 [tasks."elk:down"]
 description = "Stop and remove stack containers (keeps volume data)"
-run = "docker compose {{vars.compose_all}} down"
+run = ["mise daemons stop elk", "docker compose {{vars.compose_all}} down"]
 
 [tasks."elk:rm"]
 description = "Remove stack containers (default: all services)"
@@ -251,6 +253,7 @@ run = "docker compose {{vars.compose_all}} rm -f ${usage_service:-{{vars.elk_all
 description = "Remove containers AND delete the stack's volume data (irreversible)"
 confirm = "Delete ALL ELK containers and volume data? This cannot be undone."
 run = '''
+mise daemons stop elk
 docker compose {{vars.compose_all}} stop {{vars.elk_all_services}}
 docker compose {{vars.compose_all}} rm -f {{vars.elk_all_services}}
 docker volume ls --filter label=com.docker.compose.project="${COMPOSE_PROJECT_NAME}" --format '{% raw %}{{ .Name }}{% endraw %}' | xargs -r docker volume rm 2>/dev/null || true
@@ -269,8 +272,9 @@ task = "elk:init"
 oneshot = true
 
 [daemons.elk]
-# Any container exit is treated as a crash so pitchfork retries (up to 3 times).
-run = "docker compose up --build --abort-on-container-exit; exit 1"
+# Docker restarts a container that crashes (`restart: unless-stopped`), so `elk:stop` and `elk:restart` can act on one
+# service. `up` ends when every container stopped: any end but `mise daemons stop` is a crash, so pitchfork retries.
+run = "docker compose up --build; exit 1"
 # Elasticsearch HTTPS (ELK_PORT), plus Kibana, APM, Logstash API, Beats, and ES transport ports.
 port = { auto = true, base = 19200, stride = 10 }
 ports.kibana = { auto = true, base = 19201, stride = 10 }
