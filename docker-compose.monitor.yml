@@ -30,6 +30,8 @@ services:
   # Prometheus Exporters ------------------------------
   elasticsearch-exporter:
     image: ${ELASTICSEARCH_EXPORTER_IMAGE}
+    build:
+      context: elasticsearch-exporter/
     restart: always
     command:
       - "--es.uri=https://${ELASTIC_USERNAME}:${ELASTIC_PASSWORD}@${ELASTICSEARCH_HOST}:${ELASTICSEARCH_PORT}"
