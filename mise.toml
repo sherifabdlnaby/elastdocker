@@ -51,87 +51,9 @@ elk_compose = "env -u COMPOSE_PROJECT_NAME -u ELK_BIND_ADDR -u ELK_NETWORK_NAME 
 [task_config]
 includes = [".config/mise/tasks"]
 
-[tasks.check]
-description = "Run all checks the repo enforces on uncommitted changes, the same suite CI runs"
-alias = ["lint"]
-usage = '''
-    flag "--fix"                help="apply fixes instead of only reporting"
-    flag "--all"                help="run on all files (default: uncommitted changes)"
-    flag "--pr"                 help="only files changed vs the default branch (conflicts with --all)"
-    flag "--fail-fast"          help="stop at the first failing step (default: run all, report every failure)"
-    flag "--step <step>"        var=#true help="run only these step(s)"
-    flag "--skip-step <step>"   var=#true help="skip these step(s)"
-    flag "--sarif <path>"       help="also write the findings as SARIF (e.g. for GitHub code scanning)"
-    flag "--github-annotations" help="print each finding as a GitHub Actions annotation (CI)"
-    complete "step" run="hk check --plan --all --json --no-progress 2>/dev/null | jq -r '.steps[].name'"
-'''
-run = '''
-ff=${usage_fail_fast:+--fail-fast}; ff=${ff:---no-fail-fast}   # default to running every step
-hk check $ff ${usage_fix:+--fix} ${usage_all:+--all} ${usage_pr:+--pr} \
-  ${usage_step:+$(printf -- '--step %s ' $usage_step)} \
-  ${usage_skip_step:+$(printf -- '--skip-step %s ' $usage_skip_step)} \
-  ${usage_sarif:+--sarif "$usage_sarif"} ${usage_github_annotations:+--github-annotations}
-'''
-
-[tasks.test]
-description = "Check that the compose file, .env.example, the add-ons and the recipes agree (no Docker engine needed)"
-wait_for = ["lint"]
-run = "tests/config.sh"
-
-[tasks."test:stack"]
-description = "Start isolated stacks and check the named scenarios (default: all of them, about 15 minutes)"
-usage = '''
-arg "[scenario]" var=#true help="scenario(s) to run"
-complete "scenario" run="tests/stack.sh"
-'''
-run = "tests/stack.sh ${usage_scenario:-$(tests/stack.sh)}"
-
-[tasks.setup] # one-time, idempotent bootstrap; `dev` stops until it ran
-description = "Install pinned tools, register local daemons, and check prerequisites"
-# in order; a failed step stops the rest, so a broken setup gets no stamp
-run = [
-  "mise install",           # hk hooks self-install via the postinstall hook
-  "mise daemons register",
-  "mise doctor project",    # slow prerequisite checks (see [doctor.checks])
-  { task = "setup:stamp" },
-]
-
-[tasks."doctor:docker"]
-description = "Stop when the Docker engine does not run"
-quiet = true
-run = "docker info >/dev/null 2>&1 || { echo '❌ Docker is not running. Start it, then run again.' >&2; exit 1; }"
-
-[tasks."dev:setup"]
-description = "Build the images before the stack starts"
-run = "docker compose build"
-
-[tasks."dev:status"]
-description = "Show the state of the local dev environment"
-run = '''
-mise daemons status
-docker compose ps --format 'table {% raw %}{{.Service}}\t{{.Status}}\t{{.Ports}}{% endraw %}'
-'''
-
-[tasks."dev:reset"]
-description = "Delete a daemon's data (compose volumes for elk); the next `mise run dev` starts it fresh"
-confirm = "Delete all data of {{usage.daemon}}?"
-usage = '''
-    arg "<daemon>" help="Daemon whose data to delete"
-    complete "daemon" run="mise daemons ls --json | jq -r '.[].name'"
-'''
-run = '''
-if [ "$usage_daemon" = "elk" ]; then
-  mise daemons stop elk
-  docker compose --profile "*" down --volumes
-  exit 0
-fi
-dir=$(mise daemons ls --json | jq -r --arg n "$usage_daemon" '.[] | select(.name == $n) | .data_dir // empty')
-[ -n "$dir" ] || { echo "$usage_daemon keeps no data" >&2; exit 1; }
-mise daemons stop "$usage_daemon"
-rm -rf "$dir"
-'''
-
-# ── 🐳 ELK stack ──────────────────────────────────────────────────────────────────────────────────
+# --------------------------------------------------------------------------------------------------
+# 🐳 For users: the stack
+# --------------------------------------------------------------------------------------------------
 # The users' stack lives under `elk:`; the bare `elk` starts it. It is the stack of a bare `docker compose`:
 # .env's project name, volumes, network and ports. `dev` runs a separate, isolated one.
 
@@ -277,6 +199,90 @@ run = [{ task = "elk", args = ["docker"] }]
 description = "Same as: mise run elk:keystore"
 hide = true
 run = [{ task = "elk:keystore" }]
+
+# --------------------------------------------------------------------------------------------------
+# 🛠️ For contributors: work on this repo
+# --------------------------------------------------------------------------------------------------
+
+[tasks.check]
+description = "Run all checks the repo enforces on uncommitted changes, the same suite CI runs"
+alias = ["lint"]
+usage = '''
+    flag "--fix"                help="apply fixes instead of only reporting"
+    flag "--all"                help="run on all files (default: uncommitted changes)"
+    flag "--pr"                 help="only files changed vs the default branch (conflicts with --all)"
+    flag "--fail-fast"          help="stop at the first failing step (default: run all, report every failure)"
+    flag "--step <step>"        var=#true help="run only these step(s)"
+    flag "--skip-step <step>"   var=#true help="skip these step(s)"
+    flag "--sarif <path>"       help="also write the findings as SARIF (e.g. for GitHub code scanning)"
+    flag "--github-annotations" help="print each finding as a GitHub Actions annotation (CI)"
+    complete "step" run="hk check --plan --all --json --no-progress 2>/dev/null | jq -r '.steps[].name'"
+'''
+run = '''
+ff=${usage_fail_fast:+--fail-fast}; ff=${ff:---no-fail-fast}   # default to running every step
+hk check $ff ${usage_fix:+--fix} ${usage_all:+--all} ${usage_pr:+--pr} \
+  ${usage_step:+$(printf -- '--step %s ' $usage_step)} \
+  ${usage_skip_step:+$(printf -- '--skip-step %s ' $usage_skip_step)} \
+  ${usage_sarif:+--sarif "$usage_sarif"} ${usage_github_annotations:+--github-annotations}
+'''
+
+[tasks.test]
+description = "Check that the compose file, .env.example, the add-ons and the recipes agree (no Docker engine needed)"
+wait_for = ["lint"]
+run = "tests/config.sh"
+
+[tasks."test:stack"]
+description = "Start isolated stacks and check the named scenarios (default: all of them, about 15 minutes)"
+usage = '''
+arg "[scenario]" var=#true help="scenario(s) to run"
+complete "scenario" run="tests/stack.sh"
+'''
+run = "tests/stack.sh ${usage_scenario:-$(tests/stack.sh)}"
+
+[tasks.setup] # one-time, idempotent bootstrap; `dev` stops until it ran
+description = "Install pinned tools, register local daemons, and check prerequisites"
+# in order; a failed step stops the rest, so a broken setup gets no stamp
+run = [
+  "mise install",           # hk hooks self-install via the postinstall hook
+  "mise daemons register",
+  "mise doctor project",    # slow prerequisite checks (see [doctor.checks])
+  { task = "setup:stamp" },
+]
+
+[tasks."doctor:docker"]
+description = "Stop when the Docker engine does not run"
+quiet = true
+run = "docker info >/dev/null 2>&1 || { echo '❌ Docker is not running. Start it, then run again.' >&2; exit 1; }"
+
+[tasks."dev:setup"]
+description = "Build the images before the stack starts"
+run = "docker compose build"
+
+[tasks."dev:status"]
+description = "Show the state of the local dev environment"
+run = '''
+mise daemons status
+docker compose ps --format 'table {% raw %}{{.Service}}\t{{.Status}}\t{{.Ports}}{% endraw %}'
+'''
+
+[tasks."dev:reset"]
+description = "Delete a daemon's data (compose volumes for elk); the next `mise run dev` starts it fresh"
+confirm = "Delete all data of {{usage.daemon}}?"
+usage = '''
+    arg "<daemon>" help="Daemon whose data to delete"
+    complete "daemon" run="mise daemons ls --json | jq -r '.[].name'"
+'''
+run = '''
+if [ "$usage_daemon" = "elk" ]; then
+  mise daemons stop elk
+  docker compose --profile "*" down --volumes
+  exit 0
+fi
+dir=$(mise daemons ls --json | jq -r --arg n "$usage_daemon" '.[] | select(.name == $n) | .data_dir // empty')
+[ -n "$dir" ] || { echo "$usage_daemon keeps no data" >&2; exit 1; }
+mise daemons stop "$usage_daemon"
+rm -rf "$dir"
+'''
 
 # ── 🧩 daemons (local services) ───────────────────────────────────────────────────────────────────
 # Port block for the compose stack: this project owns 19200-19209; each git worktree moves the block
