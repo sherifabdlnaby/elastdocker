@@ -40,3 +40,12 @@ xpack.fleet.agentPolicies:
         id: fleet-server
         package:
           name: fleet_server
+
+## The monitor container reads the log from this file. The log of the container stays as it is.
+logging.appenders.file:
+  type: rolling-file
+  fileName: /usr/share/kibana/logs/kibana.json
+  policy: { type: size-limit, size: 50mb }
+  strategy: { type: numeric, max: 3 }
+  layout: { type: json }
+logging.root.appenders: [default, file]

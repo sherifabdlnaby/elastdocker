@@ -284,7 +284,7 @@ The `Makefile` is gone; the stack now needs [mise](https://mise.jdx.dev) (see [R
 
 ## Add-ons
 
-`mise run elk` starts the core stack: Elasticsearch, Logstash, Kibana, and two [Elastic Agents](https://www.elastic.co/elastic-agent) running as OpenTelemetry collectors. The one called `collector` receives the data of your apps, and the one called `monitor` monitors the stack itself.
+`mise run elk` starts the core stack: Elasticsearch, Logstash, Kibana, and two [Elastic Agents](https://www.elastic.co/elastic-agent) running as OpenTelemetry collectors. The one called `collector` receives the data of your apps and machines, and the one called `monitor` collects the metrics and logs of the stack itself. They are separate, so you can still see what is wrong when the `collector` or Logstash has a problem.
 
 Everything else is an add-on. An add-on is one or more extra containers that you can start together with the stack by adding its name to the command, and you can use as many as you want:
 
@@ -296,7 +296,7 @@ mise run elk docker demo    # the core stack + the docker and demo add-ons
 
 | **Add-on**   | **Description**                                                                                            |
 |--------------|------------------------------------------------------------------------------------------------------------|
-| `docker`     | Collects the logs and metrics of all Docker containers on your host, and the metrics of the host itself.   |
+| `docker`     | Ships the logs and metrics of all Docker containers on your host, and the metrics of the host itself.      |
 | `demo`       | A small shop app that sends logs, metrics and traces, so you can try the stack without having an app.      |
 | `fleet`      | Fleet Server, to manage Elastic Agents, install Elastic integrations and use Elastic Security.             |
 | `tailscale`  | Makes Kibana and the collector available to your other devices using [Tailscale](https://tailscale.com).   |
@@ -322,6 +322,40 @@ mise run elk docker
 You can find the logs of every container in **Discover**, and the **[Metrics Docker] Overview** dashboard in **Dashboards**. Kibana installs the dashboard automatically after it receives the first metrics.
 
 ![Docker Dashboard](assets/docker.png)
+
+- Every log has the name of its container in `container.name`, and the name of its machine in `host.name`.
+- The logs of the stack itself are not included, as the `monitor` container collects them.
+- To exclude the logs of one of your containers, add the label `co.elastic.logs/enabled: "false"` to it.
+
+### Collect from other Machines
+
+The `docker` add-on works like an agent that you would install on a server. It doesn't have a login to Elasticsearch, it only knows the address of the `collector` and sends everything to it. That's why you can run the same agent on your other machines, and keep a single stack for all of them:
+
+```mermaid
+flowchart LR
+  A[This machine<br>docker add-on] -->|OpenTelemetry :4318| C
+  B[Another machine<br>elk:ship] -->|OpenTelemetry :4318| C
+  F[Another machine<br>Filebeat] -->|Beats :5044| L
+  subgraph Stack
+    C[collector] --> E[(Elasticsearch)]
+    L[Logstash] --> E
+    M[monitor] -->|metrics and logs of the stack| E
+  end
+```
+
+1. On the machine that runs the stack, set `ELK_OTLP_BIND_ADDR=0.0.0.0` in `.env` to open the port of the `collector` to other machines, and run `mise run elk`.
+
+2. On every other machine, clone this repository and run the following with the address of your stack. This starts the agent only, not the whole stack:
+
+   ```bash
+   mise run elk:ship http://my-server:4318
+   ```
+
+To stop it, run `mise run elk:stop docker` on that machine. Without mise, start it using `SHIP_TO=http://my-server:4318 docker compose up -d --no-deps docker`.
+
+If a machine already has Filebeat or any other Beat, you don't need to replace it. Set its Logstash output to `my-server:5044`, and edit `./logstash/pipeline/main.conf` if you want to parse or filter its logs.
+
+> ⚠️ Ports `4318` and `5044` don't have authentication or encryption, so only open them in a private network. If your machines use [Tailscale](#access-the-stack-using-tailscale), you can use its `https` address of the collector with `elk:ship` instead.
 
 ### Trace your Application
 
@@ -374,7 +408,7 @@ Kibana will install the matching dashboards automatically. Each recipe is a smal
 
 ### Send your Data to Another Observability Backend
 
-If you also use Grafana Cloud, Honeycomb, Datadog, or any other backend that supports OpenTelemetry (OTLP), the collector can send a copy of your app's data to it. Set these in `.env` and run `mise run elk` again:
+If you also use Grafana Cloud, Honeycomb, Datadog, or any other backend that supports OpenTelemetry (OTLP), the collector can send a copy of everything it receives to it. That's the data of your apps, and the logs and metrics that the `docker` add-on and `elk:ship` send. Set these in `.env` and run `mise run elk` again:
 
 ```bash
 FORWARD_OTLP_ENDPOINT=https://otlp.example.com
@@ -397,7 +431,7 @@ There are two ways to do it:
 mise run elk fleet
 ```
 
-This starts a Fleet Server. In Kibana, go to **Fleet** to add Elastic Agents, and to **Integrations** to choose what they should collect. To add agents from other machines, set `FLEET_SERVER_URL` and `FLEET_ELASTICSEARCH_URL` in `.env` to addresses that these machines can reach.
+This starts a Fleet Server. In Kibana, go to **Fleet** to add Elastic Agents, and to **Integrations** to choose what they should collect. To add agents from other machines, set `FLEET_SERVER_URL` and `FLEET_ELASTICSEARCH_URL` in `.env` to addresses that these machines can reach. The certificates are only valid for `localhost` and the names of the containers, so you also need to add these addresses to `./setup/instances.yml` and run `mise run elk:certs`.
 
 > Fleet Server may show as unhealthy during the first 5 minutes, this is normal.
 
@@ -497,9 +531,9 @@ For more details or other languages you can check the following:
 
 ### Via Stack Monitoring
 
-Stack Monitoring is enabled by default. Elastic Agent, running in the `monitor` container, will collect metrics from all stack components and send them to Elasticsearch.
+Stack Monitoring is enabled by default. Elastic Agent, running in the `monitor` container, will collect metrics and logs from Elasticsearch, Kibana and Logstash and send them directly to Elasticsearch.
 
-Head to **Stack Monitoring** tab in Kibana to see cluster metrics for all stack components.
+Head to **Stack Monitoring** tab in Kibana to see cluster metrics and logs for all stack components. You can also find the logs in **Discover**, in `logs-elasticsearch.*`, `logs-kibana.*` and `logs-logstash.*`.
 
 ![Overview](assets/monitoring.png)
 
@@ -540,8 +574,8 @@ Your data, password and certificates stay as they are. The only thing that needs
 <p>
 
 - APM Server doesn't start by default anymore. Start it using `mise run elk apm-server`, or send your data to the collector using OpenTelemetry.
-- Metricbeat and Filebeat are replaced by Elastic Agent. Monitoring is now always enabled, and the logs of your containers are collected using `mise run elk docker`.
-- The logs of your containers go directly to Elasticsearch, to the `logs-docker-default` data stream. They don't pass through Logstash anymore.
+- Metricbeat and Filebeat are replaced by Elastic Agent. Monitoring, including the logs of the stack, is now always enabled. The logs of your containers are collected using `mise run elk docker`.
+- The logs of your containers now go through the `collector` to the `logs-docker-default` data stream, and not through Logstash. If you have filters for them in `main.conf`, keep using your own Filebeat with its output set to port `5044`, this still works.
 - All the services are now in `docker-compose.yml`. The files `docker-compose.monitor.yml`, `docker-compose.nodes.yml`, `docker-compose.logs.yml` and `docker-compose.setup.yml` are removed.
 - The commands `elk:monitoring`, `elk:nodes`, `elk:all` and `elk:collect-docker-logs` still work, and start the matching add-ons.
 - To change the ports, use `ELK_PORT`, `ELK_KIBANA_PORT` and `ELK_APM_PORT` instead of `ELASTICSEARCH_PORT`, `KIBANA_PORT` and `APMSERVER_PORT`.

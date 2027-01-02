@@ -32,6 +32,8 @@ finish() { # <exit code>
   fi
   [ -n "${KEEP:-}" ] && return
   servers recipes down --volumes --remove-orphans >/dev/null 2>&1
+  docker rm "$COMPOSE_PROJECT_NAME-app" >/dev/null 2>&1
+  docker compose --project-name elktest-box --profile '*' down --volumes >/dev/null 2>&1
   docker compose --profile '*' down --volumes --remove-orphans >/dev/null 2>&1
   docker network rm "$ELK_NETWORK_NAME" >/dev/null 2>&1 || true
 }
@@ -84,6 +86,7 @@ kibana() { # <path> [curl options]
 count() { # <index> <query>
   elasticsearch "/$1/_count?ignore_unavailable=true" -d "{\"query\":$2}" | jq -e '.count'
 }
+since() { echo "{\"range\":{\"@timestamp\":{\"gte\":\"$1\",\"format\":\"epoch_second\"}}}"; }
 has() { [ "$(count "$1" "$2")" -gt 0 ]; }
 absent() { [ "$(count "$1" "$2")" = 0 ]; }
 

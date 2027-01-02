@@ -1,4 +1,4 @@
-# Sends a copy of what your apps send to a second OTLP backend.
+# Sends a copy of what the collector receives to a second OTLP backend.
 exporters:
   otlp_http/forward:
     endpoint: ${env:FORWARD_OTLP_ENDPOINT}

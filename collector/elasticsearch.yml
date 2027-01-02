@@ -1,4 +1,4 @@
-# The connection to Elasticsearch. start.sh loads this file beside every other one.
+# The connection to Elasticsearch.
 exporters:
   elasticsearch:
     endpoints: [https://elasticsearch:9200]
@@ -25,10 +25,3 @@ exporters:
       Authorization: Basic ${file:/credentials/basic}
     tls:
       ca_file: /certs/ca.crt
-
-extensions:
-  health_check:
-    endpoint: 127.0.0.1:13133
-
-service:
-  extensions: [health_check]

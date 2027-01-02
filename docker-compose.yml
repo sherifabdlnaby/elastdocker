@@ -26,12 +26,18 @@ x-elasticsearch-env: &elasticsearch-env
   ELASTIC_INIT_MASTER_NODE: ${ELASTIC_INIT_MASTER_NODE:-elastdocker-node-0}
   ELASTIC_DISCOVERY_SEEDS: ${ELASTIC_DISCOVERY_SEEDS:-elasticsearch}
   ELK_LICENSE: ${ELK_LICENSE:-trial}
+  # Writes the log to files for the monitor, beside the one of the container.
+  ES_LOG_STYLE: file
   ES_JAVA_OPTS: -Xmx${ELASTICSEARCH_HEAP:-1024m} -Xms${ELASTICSEARCH_HEAP:-1024m} -Des.enforce.bootstrap.checks=true
   # Keeps the heap out of swap. Off by default: rootless Docker and Podman can't raise the memlock limit.
   bootstrap.memory_lock: ${ELASTICSEARCH_MEMORY_LOCK:-false}
 
+# The docker add-on leaves out the logs of containers with this label.
+x-monitored: &monitored {co.elastic.logs/enabled: "false"}
+
 x-elasticsearch: &elasticsearch
   <<: [*restart, *elasticsearch-image]
+  labels: *monitored
   ulimits:
     memlock: -1
     nofile: 200000
@@ -39,6 +45,7 @@ x-elasticsearch: &elasticsearch
 x-agent: &agent
   <<: *after-elasticsearch
   restart: unless-stopped
+  labels: *monitored
   entrypoint: [/usr/bin/tini, --, bash, /config/start.sh]
   healthcheck:
     test: curl -sf http://127.0.0.1:13133
@@ -64,6 +71,8 @@ services:
       - ./setup:/setup:ro
       - ./elasticsearch/config/roles.yml:/usr/share/elasticsearch/config/roles.yml:ro
       - ./secrets:/secrets
+      - logstash-logs:/volumes/logstash-logs
+      - monitor-data:/volumes/monitor-data
 
   elasticsearch:
     <<: *elasticsearch
@@ -76,6 +85,7 @@ services:
     environment: *elasticsearch-env
     volumes:
       - elasticsearch-data:/usr/share/elasticsearch/data
+      - elasticsearch-logs:/usr/share/elasticsearch/logs
       - &es-config ./elasticsearch/config/elasticsearch.yml:/usr/share/elasticsearch/config/elasticsearch.yml
       - &es-roles ./elasticsearch/config/roles.yml:/usr/share/elasticsearch/config/roles.yml
       - &es-setup ./secrets/elasticsearch:/usr/share/elasticsearch/config/setup
@@ -87,6 +97,7 @@ services:
 
   kibana:
     <<: [*restart, *after-elasticsearch]
+    labels: *monitored
     image: ${KIBANA_IMAGE_NAME:-elastdocker/kibana}:${ELK_VERSION:-9.6.0}
     build:
       context: kibana/
@@ -101,6 +112,7 @@ services:
       KIBANA_REPORTING_ENCRYPTION_KEY: ${KIBANA_REPORTING_ENCRYPTION_KEY:-RSCueeHKzrqzOVTJhkjt17EMnzM96LlN}
     volumes:
       - ./kibana/config/kibana.yml:/usr/share/kibana/config/kibana.yml:ro
+      - kibana-logs:/usr/share/kibana/logs
       - ./secrets/credentials/kibana:/credentials:ro
       - ./secrets/certs/kibana:/certs/kibana:ro
       - ./secrets/certs/ca:/certs/ca:ro
@@ -116,6 +128,7 @@ services:
 
   logstash:
     <<: [*restart, *after-elasticsearch]
+    labels: *monitored
     image: ${LOGSTASH_IMAGE_NAME:-elastdocker/logstash}:${ELK_VERSION:-9.6.0}
     build:
       context: logstash/
@@ -129,21 +142,23 @@ services:
         exec /usr/local/bin/docker-entrypoint
     environment:
       ELASTICSEARCH_HOST_PORT: https://elasticsearch:9200
+      LOG_STYLE: file
       LS_JAVA_OPTS: -Xmx${LOGSTASH_HEAP:-512m} -Xms${LOGSTASH_HEAP:-512m}
     volumes:
       - ./logstash/config/logstash.yml:/usr/share/logstash/config/logstash.yml:ro
       - ./logstash/config/pipelines.yml:/usr/share/logstash/config/pipelines.yml:ro
       - ./logstash/pipeline:/usr/share/logstash/pipeline:ro
+      - logstash-logs:/usr/share/logstash/logs
       - ./secrets/credentials/logstash:/credentials:ro
       - ./secrets/certs/ca:/certs:ro
     ports:
       - "${ELK_BIND_ADDR:+${ELK_BIND_ADDR}:}${ELK_BEATS_PORT:-5044}:5044"
       - "${ELK_BIND_ADDR:+${ELK_BIND_ADDR}:}${ELK_LOGSTASH_PORT:-9600}:9600"
 
-  # Receives logs, metrics and traces from your apps.
+  # Receives logs, metrics and traces from your apps and machines.
   collector:
     <<: *agent
-    command: collector.yml
+    command: [elasticsearch.yml, collector.yml]
     environment:
       FORWARD_OTLP_ENDPOINT: ${FORWARD_OTLP_ENDPOINT:-}
       FORWARD_OTLP_HEADERS: ${FORWARD_OTLP_HEADERS:-}
@@ -161,20 +176,26 @@ services:
       - "${ELK_OTLP_BIND_ADDR:-127.0.0.1}:${ELK_OTLP_GRPC_PORT:-4317}:4317"
       - "${ELK_OTLP_BIND_ADDR:-127.0.0.1}:${ELK_OTLP_PORT:-4318}:4318"
 
-  # Watches the stack itself.
+  # Watches the stack itself: its metrics and its logs.
   monitor:
     <<: *agent
     # `up --wait` fails when a container exits that no other one waits for.
     depends_on:
       dashboards:
         condition: service_completed_successfully
-    command: monitor.yml
+    command: [elasticsearch.yml, monitor.yml]
     environment:
       ADDONS: ${COMPOSE_PROFILES:-}
     volumes:
       - ./collector:/config:ro
       - ./secrets/credentials/monitor:/credentials:ro
       - ./secrets/certs/ca:/certs:ro
+      - monitor-data:/data
+      - elasticsearch-logs:/logs/elasticsearch:ro
+      - elasticsearch-logs-1:/logs/elasticsearch-1:ro
+      - elasticsearch-logs-2:/logs/elasticsearch-2:ro
+      - kibana-logs:/logs/kibana:ro
+      - logstash-logs:/logs/logstash:ro
 
   # Adds the dashboards of ./kibana/dashboards to Kibana, and exits.
   dashboards:
@@ -191,16 +212,20 @@ services:
 
   # Add-ons. Start one with `mise run elk <name>` or `docker compose --profile <name> up -d`.
 
+  # The shipper of this machine. It knows only where to send, so it runs on any other machine too.
   docker:
     <<: *agent
     profiles: [docker]
-    labels: {elastdocker.addon: docker}
+    labels: {<<: *monitored, elastdocker.addon: docker}
+    depends_on:
+      collector:
+        condition: service_healthy
     command: docker.yml
     user: "0"
+    environment:
+      SHIP_TO: ${SHIP_TO:-http://collector:4318}
     volumes:
       - ./collector:/config:ro
-      - ./secrets/credentials/collector:/credentials:ro
-      - ./secrets/certs/ca:/certs:ro
       - /var/run/docker.sock:/var/run/docker.sock:ro
       - /:/hostfs:ro
       - docker-data:/data
@@ -345,12 +370,13 @@ services:
   elasticsearch-1:
     <<: [*elasticsearch, *after-elasticsearch]
     profiles: [nodes]
-    labels: {elastdocker.addon: nodes}
+    labels: {<<: *monitored, elastdocker.addon: nodes}
     environment:
       <<: *elasticsearch-env
       ELASTIC_NODE_NAME: ${ELASTIC_NODE_NAME_1:-elastdocker-node-1}
     volumes:
       - elasticsearch-data-1:/usr/share/elasticsearch/data
+      - elasticsearch-logs-1:/usr/share/elasticsearch/logs
       - *es-config
       - *es-roles
       - *es-setup
@@ -360,12 +386,13 @@ services:
   elasticsearch-2:
     <<: [*elasticsearch, *after-elasticsearch]
     profiles: [nodes]
-    labels: {elastdocker.addon: nodes}
+    labels: {<<: *monitored, elastdocker.addon: nodes}
     environment:
       <<: *elasticsearch-env
       ELASTIC_NODE_NAME: ${ELASTIC_NODE_NAME_2:-elastdocker-node-2}
     volumes:
       - elasticsearch-data-2:/usr/share/elasticsearch/data
+      - elasticsearch-logs-2:/usr/share/elasticsearch/logs
       - *es-config
       - *es-roles
       - *es-setup
@@ -376,6 +403,12 @@ volumes:
   elasticsearch-data:
   elasticsearch-data-1:
   elasticsearch-data-2:
+  elasticsearch-logs:
+  elasticsearch-logs-1:
+  elasticsearch-logs-2:
+  kibana-logs:
+  logstash-logs:
+  monitor-data:
   docker-data:
   fleet-data:
   tailscale-data:

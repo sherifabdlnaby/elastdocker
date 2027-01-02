@@ -1,10 +1,11 @@
 #!/bin/bash
-# Starts a collector with the named config file, and adds what .env and recipes.env turn on.
+# Starts a collector with the named config files, and adds what .env and recipes.env turn on.
 set -euo pipefail
 cd /config
 
 recipes=${RECIPES:-}
-configs=(--config elasticsearch.yml --config "$1")
+configs=()
+for config in health.yml "$@"; do configs+=(--config "$config"); done
 
 for recipe in ${recipes//,/ }; do
   if [ ! -f "recipes/$recipe.yml" ]; then

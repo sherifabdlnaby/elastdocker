@@ -72,6 +72,11 @@ description = "Send a log, a metric and a trace, and check that they arrive in E
 quiet = true
 run = "scripts/verify.sh '{{vars.elk_compose}}'"
 
+[tasks."elk:ship"]
+description = "Send the logs and metrics of this machine's containers to a stack on another machine"
+usage = 'arg "<collector>" help="address of its collector, e.g. http://my-server:4318"'
+run = "SHIP_TO=$usage_collector {{vars.elk_compose}} up --detach --no-deps --wait docker"
+
 [tasks."elk:connect"]
 description = "Print the settings that connect an app, or Claude Code, to the stack"
 usage = '''

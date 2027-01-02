@@ -49,15 +49,39 @@ test_basic() {
 }
 
 test_docker() {
-  start docker
-  for name in elasticsearch kibana logstash collector monitor docker; do
-    check "the logs name the container of $name" eventually \
-      has 'logs-docker-default' "{\"term\":{\"container.name\":\"$COMPOSE_PROJECT_NAME-$name-1\"}}"
-  done
+  start docker demo
+  check "the logs name their container and machine" eventually has 'logs-docker-default' \
+    "{\"bool\":{\"filter\":[{\"term\":{\"container.name\":\"$COMPOSE_PROJECT_NAME-demo-shop-1\"}},{\"term\":{\"host.name\":\"$(docker info --format '{{.Name}}')\"}}]}}"
+  check "the logs of the stack stay out of them" absent 'logs-docker-default' \
+    "{\"terms\":{\"container.name\":[$(printf "\"$COMPOSE_PROJECT_NAME-%s-1\"," elasticsearch kibana logstash collector monitor)\"$COMPOSE_PROJECT_NAME-docker-1\"]}}"
   check "containers have metrics" eventually \
     has 'metrics-dockerstatsreceiver.otel-default' "{\"term\":{\"resource.attributes.container.name\":\"$COMPOSE_PROJECT_NAME-kibana-1\"}}"
   check "the machine has metrics" eventually has 'metrics-hostmetricsreceiver.otel-default' '{"match_all":{}}'
   check "Kibana installs the Docker dashboards" eventually package docker_otel
+
+  docker compose stop collector
+  check "the monitor works without the collector" eventually has '.monitoring-es-8-mb' "$(since "$(date +%s)")"
+  docker run --name "$COMPOSE_PROJECT_NAME-app" alpine echo "logged-while-the-collector-is-down"
+  sleep 15
+  docker compose start collector
+  check "logs of a container are not lost while the collector is down" eventually \
+    has 'logs-docker-default' '{"match_phrase":{"message":"logged-while-the-collector-is-down"}}'
+}
+
+# Two machines that know only the address of the stack: one with the shipper of this repo, one with its own Filebeat.
+test_boxes() {
+  echo "ELK_OTLP_BIND_ADDR=0.0.0.0" >>.env
+  sed -i.bak 's/^ELK_BIND_ADDR=.*/ELK_BIND_ADDR=0.0.0.0/' .env
+  cp -R . "$work/box"
+  start
+  printf 'COMPOSE_PROJECT_NAME=%s\nELK_NETWORK_NAME=%s\n' elktest-box elktest-box >"$work/box/.env"
+  echo 'services: {docker: {extra_hosts: [host.docker.internal:host-gateway]}}' >"$work/box/docker-compose.override.yml"
+  (cd "$work/box" && mise run elk:ship "http://host.docker.internal:$ELK_OTLP_PORT")
+  check "the shipper of a machine sends its logs" eventually has 'logs-docker-default' '{"exists":{"field":"container.name"}}'
+  check "the shipper of a machine sends its metrics" eventually has 'metrics-hostmetricsreceiver.otel-default' '{"match_all":{}}'
+  servers filebeat up --detach
+  check "the Filebeat of a machine sends its logs through Logstash" eventually \
+    has 'logs-generic-default' '{"match_phrase":{"message":"from-a-filebeat-on-another-machine"}}'
 }
 
 test_demo() {
@@ -146,7 +170,7 @@ test_upgrade() {
   local certificate
   certificate=$(cat secrets/certs/ca/ca.crt)
 
-  # The deprecated calls of v5 do not count for v6.
+  # The deprecated calls of v5 do not count for v9.
   docker compose stop kibana
   elasticsearch /_data_stream/.logs-elasticsearch.deprecation-default -X DELETE
 

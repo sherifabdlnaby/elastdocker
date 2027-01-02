@@ -1,4 +1,4 @@
-# Collects the logs and metrics of every container on this machine, and the metrics of the machine.
+# The shipper of one machine: sends the logs and metrics of its containers, and the metrics of the machine, to a collector.
 receivers:
   filebeatreceiver:
     path.data: /data
@@ -12,6 +12,8 @@ receivers:
     processors:
       - add_docker_metadata:
           match_source_index: 5 # position of the container ID in the path above
+      - drop_event:
+          when.equals: {container.labels.co_elastic_logs/enabled: "false"}
       - copy_fields:
           ignore_missing: true
           fields:
@@ -50,14 +52,26 @@ processors:
     log_statements:
       - set(log.attributes["data_stream.dataset"], "docker")
       - set(log.attributes["data_stream.namespace"], "default")
+      - set(log.body["message"], TrimSuffix(log.body["message"], "\n")) where IsString(log.body["message"])
+      - 'set(log.body["host"], {"name": resource.attributes["host.name"]})'
+
+exporters:
+  otlp_http:
+    endpoint: ${env:SHIP_TO}
+    # The collector can be away for ten minutes, or 100 MB of data, before data is lost.
+    retry_on_failure:
+      max_elapsed_time: 10m
+    sending_queue:
+      sizer: bytes
+      queue_size: 100000000
 
 service:
   pipelines:
     logs:
       receivers: [filebeatreceiver]
-      processors: [transform]
-      exporters: [elasticsearch]
+      processors: [resource_detection, transform]
+      exporters: [otlp_http]
     metrics:
       receivers: [docker_stats, host_metrics]
       processors: [resource_detection]
-      exporters: [otlp_http/metrics]
+      exporters: [otlp_http]

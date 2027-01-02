@@ -40,4 +40,7 @@ arrives "A trace arrives" 'traces-*' "$mine"
 for service in es kibana logstash; do
   arrives "Stack Monitoring has recent data ($service)" ".monitoring-$service-8-mb" "$recent"
 done
+for log in elasticsearch.server kibana.log logstash.log; do
+  arrives "The monitor has the logs of the stack ($log)" "logs-$log-default" '{"range":{"@timestamp":{"gte":"now-1h"}}}'
+done
 ! $failed

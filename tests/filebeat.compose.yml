@@ -1,0 +1,19 @@
+# A machine that runs its own Filebeat, and reaches the stack through the ports of the host.
+services:
+  filebeat:
+    image: docker.elastic.co/beats/filebeat:${ELK_VERSION:-9.6.0}
+    command: [-e, --strict.perms=false]
+    extra_hosts: [host.docker.internal:host-gateway]
+    configs:
+      - {source: config, target: /usr/share/filebeat/filebeat.yml}
+      - {source: log, target: /tmp/app.log}
+
+configs:
+  config:
+    content: |
+      filebeat.inputs:
+        - {type: filestream, id: app, paths: [/tmp/app.log], file_identity.native: ~, prospector.scanner.fingerprint.enabled: false}
+      output.logstash.hosts: ["host.docker.internal:$ELK_BEATS_PORT"]
+  log:
+    content: |
+      from-a-filebeat-on-another-machine

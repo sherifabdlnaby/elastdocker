@@ -119,6 +119,8 @@ permissions() {
   chmod 755 $CERTS $CERTS/ca
   chmod 644 $CERTS/ca/ca.crt
   if [ -d $SECRETS/ca ]; then chmod 700 $SECRETS/ca; fi
+  # Docker gives a new volume to root when its folder is not in the image.
+  chown 1000:0 /volumes/*
 }
 
 certificates

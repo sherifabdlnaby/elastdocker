@@ -38,7 +38,8 @@ mise run <task> --help            # a task's flags
 - **Mount folders of `./secrets`, never single files:** Compose creates all containers before `setup` runs, and a missing file stops it.
 - **Only the `elasticsearch` service has `build`** for its image. Compose labels an image with the service that built it, so a second builder changes the image ID and restarts Elasticsearch on each start.
 - **A container that exits needs another one that waits for it** (`service_completed_successfully`), or `up --wait` fails.
-- **The collectors share one image and `collector/start.sh`**, which adds `elasticsearch.yml`, the recipes and the forwarding. `collector` takes data from apps, `monitor` watches the stack, `docker` reads this machine.
+- **The collectors share one image and `collector/start.sh`**, which adds the health check, the recipes and the forwarding. `collector` is the one entry point for data from apps and machines. `docker` is the shipper of one machine: it sends to `SHIP_TO` and has no login, so that it also runs alone on another machine (`elk:ship`).
+- **Monitoring is separate from ingestion.** `monitor` reads the metrics and log files of Elasticsearch, Kibana and Logstash, and writes straight to Elasticsearch. The label `co.elastic.logs/enabled: "false"` keeps these containers out of the `docker` add-on.
 - **An add-on is a compose profile** plus the label `elastdocker.addon`, a choice of the `elk` task, a row in the README and a scenario in `tests/stack.sh`. `mise run test` fails when the task and the profiles differ.
 - **A recipe is a file in `collector/recipes`** plus its settings in `recipes.env.example`, and a server in `tests/recipes.compose.yml`.
 - **Nothing deprecated, and no preview feature in the defaults.** Every scenario ends with `no_deprecations` (`tests/lib.sh`). Its list `elastic_calls` holds only calls that Elastic's own code makes and that no setting avoids.
