@@ -1,0 +1,34 @@
+# The connection to Elasticsearch. start.sh loads this file beside every other one.
+exporters:
+  elasticsearch:
+    endpoints: [https://elasticsearch:9200]
+    user: ${file:/credentials/username}
+    password: ${file:/credentials/password}
+    tls:
+      ca_file: /certs/ca.crt
+    # Elasticsearch can be away for about two minutes before data is lost. The default queue holds ten
+    # requests, and then makes the apps wait.
+    retry:
+      max_retries: 12
+      max_interval: 30s
+    sending_queue:
+      sizer: bytes
+      queue_size: 100000000
+      block_on_overflow: false
+      batch:
+        flush_timeout: 1s
+        min_size: 1000000
+        max_size: 5000000
+  otlp_http/metrics:
+    endpoint: https://elasticsearch:9200/_otlp
+    headers:
+      Authorization: Basic ${file:/credentials/basic}
+    tls:
+      ca_file: /certs/ca.crt
+
+extensions:
+  health_check:
+    endpoint: 127.0.0.1:13133
+
+service:
+  extensions: [health_check]

@@ -1,0 +1,12 @@
+# Collects metrics of the queues of RabbitMQ, which must run the management plugin. Its settings are in recipes.env.
+receivers:
+  rabbitmq:
+    endpoint: ${env:RABBITMQ_MANAGEMENT_URL}
+    username: ${env:RABBITMQ_USER}
+    password: ${env:RABBITMQ_PASSWORD}
+
+service:
+  pipelines:
+    metrics/rabbitmq:
+      receivers: [rabbitmq]
+      exporters: [otlp_http/metrics]

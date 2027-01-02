@@ -1,18 +1,19 @@
 # betterleaks v2 config: keep built-in rules and filter out intentional placeholder defaults.
 # Docs: https://github.com/betterleaks/betterleaks
 
-# `.env` holds intentional placeholder defaults (changeme, not-real keys), not real secrets.
+# These files hold placeholder defaults (changeme, example keys), not real secrets.
 prefilter = '''
 matchesAny(attributes["path"], [
   `(^|/)\.env$`,
+  `(^|/)\.env\.example$`,
+  `(^|/)docker-compose\.yml$`,
 ])
 '''
 
 filter = '''
 containsAny(finding["secret"], [
   "changeme",
-  "nottherealid",
-  "notherealsecret",
+  "guest",
   "secrettokengoeshere",
 ])
 '''

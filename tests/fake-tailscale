@@ -1,0 +1,13 @@
+#!/bin/sh
+# Stands in for the tailscale command: logs its arguments, and answers the two that print JSON.
+echo "$*" >>"$TAILSCALE_LOG"
+case "$*" in
+"status --json") echo '{"Self":{"DNSName":"box.example.ts.net."}}' ;;
+"serve status --json")
+	if [ -n "$TAILSCALE_TAKEN" ]; then
+		echo '{"Web":{"box.example.ts.net:443":{"Handlers":{"/":{"Proxy":"http://127.0.0.1:3000"}}}}}'
+	else
+		echo '{}'
+	fi
+	;;
+esac

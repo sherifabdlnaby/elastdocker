@@ -1,0 +1,11 @@
+# Collects metrics from Redis. Its settings are in recipes.env.
+receivers:
+  redis:
+    endpoint: ${env:REDIS_ENDPOINT}
+    password: ${env:REDIS_PASSWORD}
+
+service:
+  pipelines:
+    metrics/redis:
+      receivers: [redis]
+      exporters: [otlp_http/metrics]

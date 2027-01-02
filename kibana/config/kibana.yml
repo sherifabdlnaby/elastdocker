@@ -4,44 +4,39 @@
 #
 server.name: kibana
 server.host: "0.0.0.0"
-server.port: ${KIBANA_PORT}
 
 # Elasticsearch Connection
 elasticsearch.hosts: ["${ELASTICSEARCH_HOST_PORT}"]
 
 # SSL settings
 server.ssl.enabled: true
-server.ssl.certificate: /certs/kibana.crt
-server.ssl.key: /certs/kibana.key
-server.ssl.certificateAuthorities: ["/certs/ca.crt"]
+server.ssl.certificate: /certs/kibana/kibana.crt
+server.ssl.key: /certs/kibana/kibana.key
+server.ssl.certificateAuthorities: ["/certs/ca/ca.crt"]
 xpack.security.encryptionKey: ${KIBANA_ENCRYPTION_KEY}
 xpack.encryptedSavedObjects.encryptionKey: ${KIBANA_SAVED_OBJECTS_ENCRYPTION_KEY}
 xpack.reporting.encryptionKey: ${KIBANA_REPORTING_ENCRYPTION_KEY}
 
-## X-Pack security credentials
-elasticsearch.serviceAccountToken: "${KIBANA_SERVICE_ACCOUNT_TOKEN}"
-elasticsearch.ssl.certificateAuthorities: ["/certs/ca.crt"]
-
-## Add policy for apm-server integration
-xpack.fleet.packages:
-  - name: apm
-    version: latest
-xpack.fleet.agentPolicies:
-  - name: Agent policy 1
-    id: agent-policy-1
-    namespace: default
-    monitoring_enabled:
-      - logs
-      - metrics
-    package_policies:
-      - name: apm-1
-        id: default-apm
-        package:
-          name: apm
+## The service account token is in secrets/credentials/kibana/kibana.yml
+elasticsearch.ssl.certificateAuthorities: ["/certs/ca/ca.crt"]
 
 ## Misc
 elasticsearch.requestTimeout: 90000
 
-## ElastAlert Plugin
-#elastalert-kibana-plugin.serverHost: elastalert
-#elastalert-kibana-plugin.serverPort: 3030
+## The monitor container collects the metrics of Kibana
+monitoring.kibana.collection.enabled: false
+
+## The fleet add-on. secrets/credentials/kibana/kibana.yml holds the output, with the fingerprint of the CA.
+xpack.fleet.agents.fleet_server.hosts: ["${FLEET_SERVER_URL}"]
+xpack.fleet.packages:
+  - name: fleet_server
+    version: latest
+xpack.fleet.agentPolicies:
+  - name: Fleet Server
+    id: fleet-server-policy
+    namespace: default
+    package_policies:
+      - name: fleet-server
+        id: fleet-server
+        package:
+          name: fleet_server

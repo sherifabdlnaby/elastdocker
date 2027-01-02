@@ -41,25 +41,10 @@ ELK_NETWORK_NAME = "{{ config_root | basename | slugify }}-{{ config_root | hash
 # ── 📏 vars ───────────────────────────────────────────────────────────────────────────────────────
 [vars]
 # bump to nudge contributors (via the enter hook and doctor:setup) to re-run `mise run setup`
-setup_version = "3"
+setup_version = "4"
 
 # docker compose without the dev stack's name, network and ports, which [env] and [daemons] export: .env sets them
-elk_compose = "env -u COMPOSE_PROJECT_NAME -u ELK_BIND_ADDR -u ELK_NETWORK_NAME -u ELK_PORT -u ELK_KIBANA_PORT -u ELK_APM_PORT -u ELK_LOGSTASH_PORT -u ELK_BEATS_PORT -u ELK_TRANSPORT_PORT docker compose"
-
-# docker compose file sets (used by the stack tasks below)
-compose_all = "-f docker-compose.yml -f docker-compose.monitor.yml -f docker-compose.nodes.yml -f docker-compose.logs.yml"
-compose_monitoring = "-f docker-compose.yml -f docker-compose.monitor.yml"
-compose_logging = "-f docker-compose.yml -f docker-compose.logs.yml"
-compose_nodes = "-f docker-compose.yml -f docker-compose.nodes.yml"
-compose_setup = "-f docker-compose.setup.yml"
-
-# service groups
-elk_services = "elasticsearch logstash kibana apm-server"
-elk_log_collection = "filebeat"
-elk_monitoring = "elasticsearch-exporter filebeat-cluster-logs metricbeat"
-elk_nodes = "elasticsearch-1 elasticsearch-2"
-elk_main_services = "{{vars.elk_services}} {{vars.elk_monitoring}}"
-elk_all_services = "{{vars.elk_main_services}} {{vars.elk_nodes}} {{vars.elk_log_collection}}"
+elk_compose = "env -u COMPOSE_PROJECT_NAME -u ELK_BIND_ADDR -u ELK_NETWORK_NAME -u ELK_PORT -u ELK_KIBANA_PORT -u ELK_LOGSTASH_PORT -u ELK_BEATS_PORT -u ELK_TRANSPORT_PORT -u ELK_OTLP_PORT -u ELK_OTLP_GRPC_PORT docker compose"
 
 # ── ▶️ tasks ──────────────────────────────────────────────────────────────────────────────────────
 # Tasks shared with other repos are in .config/mise/tasks/shared.toml. `mise tasks` lists them all.
@@ -89,9 +74,17 @@ hk check $ff ${usage_fix:+--fix} ${usage_all:+--all} ${usage_pr:+--pr} \
 '''
 
 [tasks.test]
-description = "Run tests (stack smoke test runs in CI; no local unit tests yet)"
+description = "Check that the compose file, .env.example, the add-ons and the recipes agree (no Docker engine needed)"
 wait_for = ["lint"]
-run = 'echo "No local unit tests. The ELK stack smoke test runs in CI (.github/workflows/smoke-test.yml)."'
+run = "tests/config.sh"
+
+[tasks."test:stack"]
+description = "Start isolated stacks and check the named scenarios (default: all of them, about 15 minutes)"
+usage = '''
+arg "[scenario]" var=#true help="scenario(s) to run"
+complete "scenario" run="tests/stack.sh"
+'''
+run = "tests/stack.sh ${usage_scenario:-$(tests/stack.sh)}"
 
 [tasks.setup] # one-time, idempotent bootstrap; `dev` stops until it ran
 description = "Install pinned tools, register local daemons, and check prerequisites"
@@ -109,8 +102,8 @@ quiet = true
 run = "docker info >/dev/null 2>&1 || { echo '❌ Docker is not running. Start it, then run again.' >&2; exit 1; }"
 
 [tasks."dev:setup"]
-description = "Ensure Elasticsearch SSL certs and keystore exist before the stack starts"
-depends = ["elk:init"]
+description = "Build the images before the stack starts"
+run = "docker compose build"
 
 [tasks."dev:status"]
 description = "Show the state of the local dev environment"
@@ -129,7 +122,7 @@ usage = '''
 run = '''
 if [ "$usage_daemon" = "elk" ]; then
   mise daemons stop elk
-  docker compose {{vars.compose_all}} down --volumes
+  docker compose --profile "*" down --volumes
   exit 0
 fi
 dir=$(mise daemons ls --json | jq -r --arg n "$usage_daemon" '.[] | select(.name == $n) | .data_dir // empty')
@@ -139,128 +132,155 @@ rm -rf "$dir"
 '''
 
 # ── 🐳 ELK stack ──────────────────────────────────────────────────────────────────────────────────
-# The users' stack lives under `elk:`; the bare `elk` starts the core stack. It is the stack of a bare `docker compose`:
+# The users' stack lives under `elk:`; the bare `elk` starts it. It is the stack of a bare `docker compose`:
 # .env's project name, volumes, network and ports. `dev` runs a separate, isolated one.
-# Service args use dynamic completion: `mise run elk:logs <TAB>` lists compose services.
 
 [tasks.elk]
-description = "Build & start the core ELK stack"
-run = '''
-{{vars.elk_compose}} up -d --build
-echo "Visit Kibana: https://localhost:${KIBANA_PORT:-5601} (user: ${ELASTIC_USERNAME:-elastic}, password from .env)"
+description = "Start the stack, and the add-ons you name"
+quiet = true
+usage = '''
+arg "[addon]" var=#true help="add-on(s) to start beside the core stack" {
+  choices "docker" "demo" "fleet" "prometheus" "apm-server" "tailscale" "nodes"
+}
 '''
+run = "scripts/start.sh '{{vars.elk_compose}}' $usage_addon"
 
-[tasks."elk:init"]
-description = "Generate Elasticsearch SSL certs and keystore if missing"
-hide = true
-skip_if = "[ -f secrets/certs/ca/ca.crt ] && [ -f secrets/keystore/elasticsearch.keystore ] && [ -f secrets/service_tokens ] && [ -f secrets/.env.kibana.token ]"
-run = [{ task = "elk:certs" }, { task = "elk:keystore" }]
+[tasks."elk:verify"]
+description = "Send a log, a metric and a trace, and check that they arrive in Elasticsearch"
+quiet = true
+run = "scripts/verify.sh '{{vars.elk_compose}}'"
+
+[tasks."elk:connect"]
+description = "Print the settings that connect an app, or Claude Code, to the stack"
+usage = '''
+arg "[app]" default="otel" help="what to connect" {
+  choices "otel" "claude-code"
+}
+'''
+quiet = true
+run = "scripts/connect.sh '{{vars.elk_compose}}' $usage_app"
+
+[tasks."elk:license"]
+description = "Show the license, or switch to another one"
+quiet = true
+usage = '''
+arg "[type]" help="license to switch to" {
+  choices "basic" "trial"
+}
+'''
+run = "scripts/license.sh '{{vars.elk_compose}}' $usage_type"
+
+[tasks."elk:tailscale"]
+description = "Share Kibana and the collector through the Tailscale of this machine"
+quiet = true
+usage = 'flag "--off" help="stop sharing them"'
+run = "scripts/tailscale.sh '{{vars.elk_compose}}' ${usage_off:-false}"
 
 [tasks."elk:setup"]
-description = "Check prerequisites, then generate Elasticsearch SSL certs + keystore (run once before first start)"
+description = "Create new certificates, keystore and service logins in ./secrets"
 run = [
-  "mise doctor project",     # stop with a fix hint on a missing prerequisite (see [doctor.checks])
-  { task = "elk:certs" },
-  { task = "elk:keystore" },
+  "{{vars.elk_compose}} build elasticsearch",
+  "{{vars.elk_compose}} run --rm setup bash /setup/setup.sh certificates keystore credentials",
+  "echo 'Done. If the stack runs, restart it: mise run elk:restart'",
 ]
 
 [tasks."elk:certs"]
-description = "Generate Elasticsearch SSL certificates"
-run = "docker compose {{vars.compose_setup}} run --rm certs"
+description = "Create new TLS certificates"
+run = [
+  "{{vars.elk_compose}} build elasticsearch",
+  "{{vars.elk_compose}} run --rm setup bash /setup/setup.sh certificates",
+]
 
 [tasks."elk:keystore"]
-description = "Initialize the Elasticsearch keystore and credentials"
-run = "docker compose {{vars.compose_setup}} run --rm keystore"
-
-[tasks."elk:keystore:upgrade"]
-description = "Upgrade the Elasticsearch keystore when Elasticsearch moves to a newer Java (stop the stack first)"
-run = '''
-if [ -n "$({{vars.elk_compose}} ps -q)$(docker compose ps -q)" ]; then
-  echo "Please stop all running containers before upgrading the keystore." >&2
-  exit 1
-fi
-docker compose {{vars.compose_setup}} run --rm upgrade-keystore
-'''
-
-[tasks."elk:all"]
-description = "Build & start ELK plus the monitoring services"
-run = "{{vars.elk_compose}} {{vars.compose_all}} up -d --build {{vars.elk_main_services}}"
-
-[tasks."elk:monitoring"]
-description = "Start the monitoring services (Prometheus exporters + Metricbeat)"
-run = "{{vars.elk_compose}} {{vars.compose_monitoring}} up -d --build {{vars.elk_monitoring}}"
-
-[tasks."elk:nodes"]
-description = "Start two extra Elasticsearch nodes"
-run = "{{vars.elk_compose}} {{vars.compose_nodes}} up -d --build {{vars.elk_nodes}}"
-
-[tasks."elk:collect-docker-logs"]
-description = "Start Filebeat to ship host Docker logs into ELK"
-run = "{{vars.elk_compose}} {{vars.compose_logging}} up -d --build {{vars.elk_log_collection}}"
+description = "Create the Elasticsearch keystore again from setup/keystore.sh"
+run = [
+  "{{vars.elk_compose}} build elasticsearch",
+  "{{vars.elk_compose}} run --rm setup bash /setup/setup.sh keystore",
+]
 
 [tasks."elk:build"]
-description = "Build stack images (default: all services)"
+description = "Build the images (default: all services)"
 usage = '''
 arg "[service]" var=#true help="service(s) to build (default: all)"
-complete "service" run="./.config/mise/completion/services.sh"
+complete "service" run="docker compose --profile '*' config --services"
 '''
-run = "{{vars.elk_compose}} {{vars.compose_all}} build ${usage_service:-{{vars.elk_all_services}}}"
+run = '{{vars.elk_compose}} --profile "*" build $usage_service'
 
 [tasks."elk:ps"]
-description = "Show running stack containers"
-run = "{{vars.elk_compose}} {{vars.compose_all}} ps"
+description = "Show the containers of the stack"
+run = '{{vars.elk_compose}} --profile "*" ps --all'
 
 [tasks."elk:images"]
-description = "Show stack images"
-run = "{{vars.elk_compose}} {{vars.compose_all}} images {{vars.elk_all_services}}"
+description = "Show the images of the stack"
+run = '{{vars.elk_compose}} --profile "*" images'
 
 [tasks."elk:logs"]
-description = "Tail stack logs (default: all services)"
+description = "Follow the logs (default: all services)"
 usage = '''
-arg "[service]" var=#true help="service(s) to tail (default: all)"
-complete "service" run="./.config/mise/completion/services.sh"
+arg "[service]" var=#true help="service(s) to follow (default: all)"
+complete "service" run="docker compose --profile '*' config --services"
 '''
-run = "{{vars.elk_compose}} {{vars.compose_all}} logs --follow --tail=1000 ${usage_service:-{{vars.elk_all_services}}}"
+run = '{{vars.elk_compose}} --profile "*" logs --follow --tail=1000 $usage_service'
 
 [tasks."elk:stop"]
-description = "Stop stack containers (default: all services)"
+description = "Stop containers (default: all services)"
 usage = '''
 arg "[service]" var=#true help="service(s) to stop (default: all)"
-complete "service" run="./.config/mise/completion/services.sh"
+complete "service" run="docker compose --profile '*' config --services"
 '''
-run = "{{vars.elk_compose}} {{vars.compose_all}} stop ${usage_service:-{{vars.elk_all_services}}}"
+run = '{{vars.elk_compose}} --profile "*" stop $usage_service'
 
 [tasks."elk:restart"]
-description = "Restart stack containers (default: all services)"
+description = "Restart containers (default: all services)"
 usage = '''
 arg "[service]" var=#true help="service(s) to restart (default: all)"
-complete "service" run="./.config/mise/completion/services.sh"
+complete "service" run="docker compose --profile '*' config --services"
 '''
-run = "{{vars.elk_compose}} {{vars.compose_all}} restart ${usage_service:-{{vars.elk_all_services}}}"
+run = '{{vars.elk_compose}} --profile "*" restart $usage_service'
 
 [tasks."elk:down"]
-description = "Stop and remove stack containers (keeps volume data)"
-run = "{{vars.elk_compose}} {{vars.compose_all}} down"
+description = "Stop the stack and its add-ons, and keep the data"
+run = '{{vars.elk_compose}} --profile "*" down --remove-orphans'
 
 [tasks."elk:rm"]
-description = "Remove stack containers (default: all services)"
-confirm = "Remove the ELK stack containers?"
+confirm = "Remove the stopped containers?"
+description = "Remove stopped containers (default: all services)"
 usage = '''
 arg "[service]" var=#true help="service(s) to remove (default: all)"
-complete "service" run="./.config/mise/completion/services.sh"
+complete "service" run="docker compose --profile '*' config --services"
 '''
-run = "{{vars.elk_compose}} {{vars.compose_all}} rm -f ${usage_service:-{{vars.elk_all_services}}}"
+run = '{{vars.elk_compose}} --profile "*" rm -f $usage_service'
 
 [tasks."elk:prune"]
-description = "Remove containers AND delete the stack's volume data (irreversible)"
-confirm = "Delete ALL ELK containers and volume data? This cannot be undone."
-run = '''
-{{vars.elk_compose}} {{vars.compose_all}} stop {{vars.elk_all_services}}
-{{vars.elk_compose}} {{vars.compose_all}} rm -f {{vars.elk_all_services}}
-project=$({{vars.elk_compose}} config --format json | jq -r .name)
-docker volume ls --filter label=com.docker.compose.project="$project" --format '{% raw %}{{ .Name }}{% endraw %}' | xargs -r docker volume rm 2>/dev/null || true
-echo "Removed all volumes for project: $project"
-'''
+description = "Stop the stack and DELETE its data (irreversible)"
+confirm = "Delete ALL containers and data of the stack? This cannot be undone."
+run = '{{vars.elk_compose}} --profile "*" down --remove-orphans --volumes'
+
+# The names of v5.
+[tasks."elk:all"]
+description = "Same as: mise run elk docker prometheus"
+hide = true
+run = [{ task = "elk", args = ["docker", "prometheus"] }]
+
+[tasks."elk:monitoring"]
+description = "Same as: mise run elk prometheus"
+hide = true
+run = [{ task = "elk", args = ["prometheus"] }]
+
+[tasks."elk:nodes"]
+description = "Same as: mise run elk nodes"
+hide = true
+run = [{ task = "elk", args = ["nodes"] }]
+
+[tasks."elk:collect-docker-logs"]
+description = "Same as: mise run elk docker"
+hide = true
+run = [{ task = "elk", args = ["docker"] }]
+
+[tasks."elk:keystore:upgrade"]
+description = "Same as: mise run elk:keystore"
+hide = true
+run = [{ task = "elk:keystore" }]
 
 # ── 🧩 daemons (local services) ───────────────────────────────────────────────────────────────────
 # Port block for the compose stack: this project owns 19200-19209; each git worktree moves the block
@@ -269,23 +289,19 @@ echo "Removed all volumes for project: $project"
 [daemons_settings]
 namespace = "sherifabdlnaby-elastdocker"
 
-[daemons.init]
-task = "elk:init"
-oneshot = true
-
 [daemons.elk]
-# Any container exit is treated as a crash so pitchfork retries (up to 3 times).
-run = "docker compose up --build --abort-on-container-exit; exit 1"
-# Elasticsearch HTTPS (ELK_PORT), plus Kibana, APM, Logstash API, Beats, and ES transport ports.
+# A failed container ends the stack so pitchfork retries (up to 3 times). The setup container exits with 0.
+run = "docker compose up --build --abort-on-container-failure; exit 1"
+# Elasticsearch HTTPS (ELK_PORT), plus Kibana, Logstash API, Beats, ES transport, and OTLP ports.
 port = { auto = true, base = 19200, stride = 10 }
 ports.kibana = { auto = true, base = 19201, stride = 10 }
-ports.apm = { auto = true, base = 19202, stride = 10 }
+ports.otlp = { auto = true, base = 19202, stride = 10 }
+ports.otlp_grpc = { auto = true, base = 19206, stride = 10 }
 ports.logstash = { auto = true, base = 19203, stride = 10 }
 ports.beats = { auto = true, base = 19204, stride = 10 }
 ports.transport = { auto = true, base = 19205, stride = 10 }
 proxy = false
-depends = ["init"]
-ready_cmd = { run = 'curl -sfk -m 2 -u "$ELASTIC_USERNAME:$ELASTIC_PASSWORD" "https://127.0.0.1:$ELK_PORT/_cluster/health" >/dev/null && curl -sfk -m 2 -o /dev/null "https://127.0.0.1:$ELK_KIBANA_PORT/login"', timeout = "8m" }
+ready_cmd = { run = 'curl -sf -m 2 -o /dev/null --cacert secrets/certs/ca/ca.crt "https://127.0.0.1:$ELK_KIBANA_PORT/api/status"', timeout = "8m" }
 stop_signal = { signal = "SIGTERM", timeout = "30s" }
 retry = 3
 

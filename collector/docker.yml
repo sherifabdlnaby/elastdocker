@@ -1,0 +1,63 @@
+# Collects the logs and metrics of every container on this machine, and the metrics of the machine.
+receivers:
+  filebeatreceiver:
+    path.data: /data
+    filebeat:
+      inputs:
+        - id: containers
+          type: filestream
+          paths: [/hostfs/var/lib/docker/containers/*/*-json.log]
+          parsers:
+            - container: {stream: all}
+    processors:
+      - add_docker_metadata:
+          match_source_index: 5 # position of the container ID in the path above
+      - copy_fields:
+          ignore_missing: true
+          fields:
+            - {from: container.name, to: service.name}
+      - drop_fields:
+          ignore_missing: true
+          fields: [container.labels]
+  docker_stats:
+    collection_interval: 30s
+    metrics:
+      container.cpu.utilization: {enabled: true}
+      container.uptime: {enabled: true}
+  host_metrics:
+    root_path: /hostfs
+    collection_interval: 30s
+    scrapers:
+      cpu:
+        metrics:
+          system.cpu.utilization: {enabled: true}
+          system.cpu.logical.count: {enabled: true}
+      memory:
+        metrics:
+          system.memory.utilization: {enabled: true}
+      load: {}
+      disk: {}
+      filesystem:
+        exclude_mount_points:
+          mount_points: [/hostfs/(dev|proc|sys|run|var/lib/docker)($|/.*)]
+          match_type: regexp
+      network: {}
+
+processors:
+  resource_detection:
+    detectors: [docker]
+  transform:
+    log_statements:
+      - set(log.attributes["data_stream.dataset"], "docker")
+      - set(log.attributes["data_stream.namespace"], "default")
+
+service:
+  pipelines:
+    logs:
+      receivers: [filebeatreceiver]
+      processors: [transform]
+      exporters: [elasticsearch]
+    metrics:
+      receivers: [docker_stats, host_metrics]
+      processors: [resource_detection]
+      exporters: [otlp_http/metrics]

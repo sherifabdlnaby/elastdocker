@@ -1,0 +1,50 @@
+# One server per recipe.
+services:
+  postgres:
+    image: postgres:18-alpine
+    environment: {POSTGRES_PASSWORD: test}
+    ports: ["25432:5432"]
+    healthcheck: {test: pg_isready -h 127.0.0.1 -U postgres, interval: 1s, retries: 60}
+  mysql:
+    image: mysql:8.4
+    environment: {MYSQL_ROOT_PASSWORD: test}
+    healthcheck: {test: mysqladmin ping -h 127.0.0.1 -ptest, interval: 2s, retries: 60}
+  redis:
+    image: redis:8-alpine
+  mongodb:
+    image: mongo:8
+  nginx:
+    image: nginx:1-alpine
+    configs:
+      - source: nginx
+        target: /etc/nginx/conf.d/default.conf
+  rabbitmq:
+    image: rabbitmq:4-management-alpine
+    configs:
+      - source: rabbitmq
+        target: /etc/rabbitmq/conf.d/90-test.conf
+  kafka:
+    image: apache/kafka:4.1.0
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9093
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@localhost:9093
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: PLAINTEXT:PLAINTEXT,CONTROLLER:PLAINTEXT
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+
+configs:
+  nginx:
+    content: |
+      server {
+        listen 80;
+        location /status { stub_status; }
+      }
+  rabbitmq:
+    content: |
+      loopback_users = none
+
+networks:
+  default: {name: elktest, external: true}

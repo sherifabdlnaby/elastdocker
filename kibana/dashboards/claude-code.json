@@ -1,0 +1,330 @@
+{
+  "title": "Claude Code",
+  "description": "Cost, tokens and tool calls of Claude Code. Connect it with: mise run elk:connect claude-code",
+  "time_range": {
+    "from": "now-24h",
+    "to": "now"
+  },
+  "panels": [
+    {
+      "type": "vis",
+      "grid": {
+        "x": 0,
+        "y": 0,
+        "w": 12,
+        "h": 6
+      },
+      "config": {
+        "title": "",
+        "type": "metric",
+        "data_source": {
+          "type": "esql",
+          "query": "FROM logs-*.otel-* | WHERE resource.attributes.service.name == \"claude-code\" AND @timestamp >= ?_tstart AND @timestamp <= ?_tend AND event_name == \"api_request\" | STATS cost = SUM(attributes.cost_usd)"
+        },
+        "metrics": [
+          {
+            "type": "primary",
+            "column": "cost",
+            "label": "Cost",
+            "format": {
+              "type": "number",
+              "decimals": 2,
+              "suffix": " USD"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "type": "vis",
+      "grid": {
+        "x": 12,
+        "y": 0,
+        "w": 12,
+        "h": 6
+      },
+      "config": {
+        "title": "",
+        "type": "metric",
+        "data_source": {
+          "type": "esql",
+          "query": "FROM logs-*.otel-* | WHERE resource.attributes.service.name == \"claude-code\" AND @timestamp >= ?_tstart AND @timestamp <= ?_tend | STATS sessions = COUNT_DISTINCT(attributes.session.id)"
+        },
+        "metrics": [
+          {
+            "type": "primary",
+            "column": "sessions",
+            "label": "Sessions",
+            "format": {
+              "type": "number",
+              "decimals": 0
+            }
+          }
+        ]
+      }
+    },
+    {
+      "type": "vis",
+      "grid": {
+        "x": 24,
+        "y": 0,
+        "w": 12,
+        "h": 6
+      },
+      "config": {
+        "title": "",
+        "type": "metric",
+        "data_source": {
+          "type": "esql",
+          "query": "FROM logs-*.otel-* | WHERE resource.attributes.service.name == \"claude-code\" AND @timestamp >= ?_tstart AND @timestamp <= ?_tend AND event_name == \"user_prompt\" | STATS prompts = COUNT(*)"
+        },
+        "metrics": [
+          {
+            "type": "primary",
+            "column": "prompts",
+            "label": "Prompts",
+            "format": {
+              "type": "number",
+              "decimals": 0
+            }
+          }
+        ]
+      }
+    },
+    {
+      "type": "vis",
+      "grid": {
+        "x": 36,
+        "y": 0,
+        "w": 12,
+        "h": 6
+      },
+      "config": {
+        "title": "",
+        "type": "metric",
+        "data_source": {
+          "type": "esql",
+          "query": "FROM logs-*.otel-* | WHERE resource.attributes.service.name == \"claude-code\" AND @timestamp >= ?_tstart AND @timestamp <= ?_tend AND event_name == \"api_error\" | STATS failures = COUNT(*)"
+        },
+        "metrics": [
+          {
+            "type": "primary",
+            "column": "failures",
+            "label": "Failed requests",
+            "format": {
+              "type": "number",
+              "decimals": 0
+            }
+          }
+        ]
+      }
+    },
+    {
+      "type": "vis",
+      "grid": {
+        "x": 0,
+        "y": 6,
+        "w": 24,
+        "h": 12
+      },
+      "config": {
+        "title": "Cost by model (USD)",
+        "type": "xy",
+        "layers": [
+          {
+            "type": "bar_stacked",
+            "data_source": {
+              "type": "esql",
+              "query": "FROM logs-*.otel-* | WHERE resource.attributes.service.name == \"claude-code\" AND @timestamp >= ?_tstart AND @timestamp <= ?_tend AND event_name == \"api_request\" | STATS cost = SUM(attributes.cost_usd) BY time = BUCKET(@timestamp, 40, ?_tstart, ?_tend), model = attributes.model"
+            },
+            "x": {
+              "column": "time"
+            },
+            "y": [
+              {
+                "column": "cost",
+                "label": "cost"
+              }
+            ],
+            "breakdown_by": {
+              "column": "model"
+            }
+          }
+        ],
+        "axis": {
+          "x": {
+            "title": {
+              "visible": false
+            }
+          },
+          "y": {
+            "title": {
+              "visible": false
+            }
+          }
+        },
+        "legend": {
+          "visibility": "visible",
+          "position": "bottom"
+        }
+      }
+    },
+    {
+      "type": "vis",
+      "grid": {
+        "x": 24,
+        "y": 6,
+        "w": 24,
+        "h": 12
+      },
+      "config": {
+        "title": "Tokens",
+        "type": "xy",
+        "layers": [
+          {
+            "type": "bar_stacked",
+            "data_source": {
+              "type": "esql",
+              "query": "FROM logs-*.otel-* | WHERE resource.attributes.service.name == \"claude-code\" AND @timestamp >= ?_tstart AND @timestamp <= ?_tend AND event_name == \"api_request\" | STATS input = SUM(attributes.input_tokens), output = SUM(attributes.output_tokens), cache_read = SUM(attributes.cache_read_tokens), cache_write = SUM(attributes.cache_creation_tokens) BY time = BUCKET(@timestamp, 40, ?_tstart, ?_tend)"
+            },
+            "x": {
+              "column": "time"
+            },
+            "y": [
+              {
+                "column": "input",
+                "label": "Input"
+              },
+              {
+                "column": "output",
+                "label": "Output"
+              },
+              {
+                "column": "cache_write",
+                "label": "Cache write"
+              },
+              {
+                "column": "cache_read",
+                "label": "Cache read"
+              }
+            ]
+          }
+        ],
+        "axis": {
+          "x": {
+            "title": {
+              "visible": false
+            }
+          },
+          "y": {
+            "title": {
+              "visible": false
+            }
+          }
+        },
+        "legend": {
+          "visibility": "visible",
+          "position": "bottom"
+        }
+      }
+    },
+    {
+      "type": "vis",
+      "grid": {
+        "x": 0,
+        "y": 18,
+        "w": 24,
+        "h": 14
+      },
+      "config": {
+        "title": "Tools",
+        "type": "data_table",
+        "data_source": {
+          "type": "esql",
+          "query": "FROM logs-*.otel-* | WHERE resource.attributes.service.name == \"claude-code\" AND @timestamp >= ?_tstart AND @timestamp <= ?_tend AND event_name == \"tool_result\" | EVAL failed = CASE(attributes.success == \"true\", 0, 1), ms = TO_DOUBLE(attributes.duration_ms) | STATS calls = COUNT(*), failures = SUM(failed), p95 = PERCENTILE(ms, 95) BY tool = attributes.tool_name | SORT calls DESC | LIMIT 20"
+        },
+        "rows": [
+          {
+            "column": "tool",
+            "label": "Tool"
+          }
+        ],
+        "metrics": [
+          {
+            "column": "calls",
+            "label": "Calls",
+            "format": {
+              "type": "number",
+              "decimals": 0
+            }
+          },
+          {
+            "column": "failures",
+            "label": "Failed",
+            "format": {
+              "type": "number",
+              "decimals": 0
+            }
+          },
+          {
+            "column": "p95",
+            "label": "p95 duration (ms)",
+            "format": {
+              "type": "number",
+              "decimals": 0
+            }
+          }
+        ]
+      }
+    },
+    {
+      "type": "vis",
+      "grid": {
+        "x": 24,
+        "y": 18,
+        "w": 24,
+        "h": 14
+      },
+      "config": {
+        "title": "Most expensive sessions",
+        "type": "data_table",
+        "data_source": {
+          "type": "esql",
+          "query": "FROM logs-*.otel-* | WHERE resource.attributes.service.name == \"claude-code\" AND @timestamp >= ?_tstart AND @timestamp <= ?_tend AND event_name == \"api_request\" | STATS cost = SUM(attributes.cost_usd), requests = COUNT(*), output = SUM(attributes.output_tokens) BY session = attributes.session.id | SORT cost DESC | LIMIT 20"
+        },
+        "rows": [
+          {
+            "column": "session",
+            "label": "Session"
+          }
+        ],
+        "metrics": [
+          {
+            "column": "cost",
+            "label": "Cost (USD)",
+            "format": {
+              "type": "number",
+              "decimals": 2
+            }
+          },
+          {
+            "column": "requests",
+            "label": "Requests",
+            "format": {
+              "type": "number",
+              "decimals": 0
+            }
+          },
+          {
+            "column": "output",
+            "label": "Output tokens",
+            "format": {
+              "type": "number",
+              "decimals": 0
+            }
+          }
+        ]
+      }
+    }
+  ]
+}

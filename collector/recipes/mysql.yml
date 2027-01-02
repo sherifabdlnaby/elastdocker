@@ -1,0 +1,14 @@
+# Collects metrics from MySQL. Its settings are in recipes.env.
+receivers:
+  mysql:
+    endpoint: ${env:MYSQL_ENDPOINT}
+    username: ${env:MYSQL_USER}
+    password: ${env:MYSQL_PASSWORD}
+    tls:
+      insecure: true
+
+service:
+  pipelines:
+    metrics/mysql:
+      receivers: [mysql]
+      exporters: [otlp_http/metrics]

@@ -1,0 +1,29 @@
+# A second OTLP backend, which prints the path and the headers of each request.
+services:
+  backend:
+    image: python:3.13-slim
+    command: [python, -u, /backend.py]
+    configs:
+      - source: backend
+        target: /backend.py
+
+configs:
+  backend:
+    content: |
+      from http.server import BaseHTTPRequestHandler, HTTPServer
+
+      class Backend(BaseHTTPRequestHandler):
+          def do_POST(self):
+              self.rfile.read(int(self.headers.get("Content-Length", 0)))
+              print(self.path, self.headers["Authorization"], self.headers["X-Scope"])
+              self.send_response(200)
+              self.send_header("Content-Length", "0")
+              self.end_headers()
+
+          def log_message(self, *args):
+              pass
+
+      HTTPServer(("", 8080), Backend).serve_forever()
+
+networks:
+  default: {name: elktest, external: true}

@@ -1,6 +1,6 @@
-# Boots the full Elastic Stack the same way a user does (`mise run elk:setup && mise run elk`),
-# then smoke-tests that Elasticsearch and Kibana come up. Also scans the locally-built Elasticsearch
-# image with Trivy and uploads the findings to the Security tab.
+# Starts the full stack the way a user does, once per scenario of tests/stack.sh: the core stack, each
+# add-on, the recipes, and an upgrade from v5. Also scans the built Elasticsearch image with Trivy and
+# uploads the findings to the Security tab.
 name: Smoke Test
 
 on:
@@ -22,12 +22,87 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  smoke:
-    name: smoke
+  scenarios:
+    name: scenarios
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      names: ${{ steps.list.outputs.names }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: List the scenarios
+        id: list
+        run: echo "names=$(tests/stack.sh | jq -Rnc '[inputs]')" >> "$GITHUB_OUTPUT"
+
+  stack:
+    name: stack (${{ matrix.scenario }})
+    needs: scenarios
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        scenario: ${{ fromJSON(needs.scenarios.outputs.names) }}
     env:
       MISE_LOCKED: "1" # every install honors mise.lock, also tools `mise run` installs later
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # the upgrade scenario starts from a release tag
+          persist-credentials: false
+
+      # Cache downloads, not installs: `--locked` re-checks each download against mise.lock.
+      - name: Cache mise downloads
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/mise/downloads-cas
+          key: mise-cas-${{ runner.os }}-${{ hashFiles('mise.lock') }}
+          restore-keys: mise-cas-${{ runner.os }}-
+
+      - name: Setup mise
+        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+        with:
+          version: "2026.12.14" # pin mise itself, not just the action
+          install: true
+          cache: false # see the step above
+          experimental: true
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }} # so tool installs don't hit API rate limits
+
+      - name: Test
+        env:
+          SCENARIO: ${{ matrix.scenario }}
+        run: mise run test:stack "$SCENARIO"
+
+  # One check to require, whatever the scenarios are.
+  smoke:
+    name: smoke
+    needs: [scenarios, stack]
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Every scenario passed
+        env:
+          RESULT: ${{ needs.stack.result }}
+        run: test "$RESULT" = success
+
+  scan:
+    name: scan
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      MISE_LOCKED: "1"
     permissions:
       contents: read
       security-events: write # upload Trivy SARIF to the Security tab
@@ -55,21 +130,10 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }} # so tool installs don't hit API rate limits
 
-      # Same tasks a user runs: generate certs + keystore, then build & start the core stack.
-      - name: Build & Deploy
-        run: mise run elk:setup && mise run elk
-
-      - name: Test Elasticsearch
-        run: timeout 240s sh -c "until curl https://elastic:changeme@localhost:9200 --insecure --silent; do echo 'Elasticsearch Not Up, Retrying...'; sleep 3; done" && echo 'Elasticsearch is up'
-
-      - name: Test Kibana
-        run: timeout 240s sh -c "until curl https://localhost:5601 --insecure --silent -I; do echo 'Kibana Not Ready, Retrying...'; sleep 3; done" && echo 'Kibana is up'
-
-      # Resolve the built image tag from the committed .env (ELK_VERSION rots otherwise).
-      - name: Resolve scan image
+      - name: Build the Elasticsearch image
         run: |
-          set -a; . ./.env; set +a
-          echo "SCAN_IMAGE=${ELASTICSEARCH_IMAGE_NAME}:${ELK_VERSION}" >> "$GITHUB_ENV"
+          mise run elk:build elasticsearch
+          echo "SCAN_IMAGE=$(docker compose config --images elasticsearch | head -1)" >> "$GITHUB_ENV"
 
       - name: Trivy scan (image → SARIF)
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0

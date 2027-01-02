@@ -1,0 +1,14 @@
+{
+  "TCP": {
+    "443": { "HTTPS": true },
+    "4318": { "HTTPS": true }
+  },
+  "Web": {
+    "${TS_CERT_DOMAIN}:443": {
+      "Handlers": { "/": { "Proxy": "https+insecure://kibana:5601" } }
+    },
+    "${TS_CERT_DOMAIN}:4318": {
+      "Handlers": { "/": { "Proxy": "http://collector:4318" } }
+    }
+  }
+}

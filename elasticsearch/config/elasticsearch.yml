@@ -5,14 +5,13 @@ cluster.name: ${ELASTIC_CLUSTER_NAME}
 node.name: ${ELASTIC_NODE_NAME}
 network.host: 0.0.0.0
 transport.host: 0.0.0.0
-http.port: ${ELASTICSEARCH_PORT}
 
 ## Cluster Settings
 discovery.seed_hosts: ${ELASTIC_DISCOVERY_SEEDS}
 cluster.initial_master_nodes: ${ELASTIC_INIT_MASTER_NODE}
 
-## License
-xpack.license.self_generated.type: basic
+## License of a new cluster. An existing cluster keeps the license it has.
+xpack.license.self_generated.type: ${ELK_LICENSE}
 
 # Security
 xpack.security.enabled: true
@@ -20,17 +19,13 @@ xpack.security.enabled: true
 ## - ssl
 xpack.security.transport.ssl.enabled: true
 xpack.security.transport.ssl.verification_mode: certificate
-xpack.security.transport.ssl.key: certs/elasticsearch.key
-xpack.security.transport.ssl.certificate: certs/elasticsearch.crt
-xpack.security.transport.ssl.certificate_authorities: certs/ca.crt
+xpack.security.transport.ssl.key: certs/elasticsearch/elasticsearch.key
+xpack.security.transport.ssl.certificate: certs/elasticsearch/elasticsearch.crt
+xpack.security.transport.ssl.certificate_authorities: certs/ca/ca.crt
 
 ## - http
 xpack.security.http.ssl.enabled: true
-xpack.security.http.ssl.key: certs/elasticsearch.key
-xpack.security.http.ssl.certificate: certs/elasticsearch.crt
-xpack.security.http.ssl.certificate_authorities: certs/ca.crt
+xpack.security.http.ssl.key: certs/elasticsearch/elasticsearch.key
+xpack.security.http.ssl.certificate: certs/elasticsearch/elasticsearch.crt
+xpack.security.http.ssl.certificate_authorities: certs/ca/ca.crt
 xpack.security.http.ssl.client_authentication: optional
-
-# Monitoring
-# Note: xpack.monitoring.collection.enabled is deprecated in ES 9
-# Stack Monitoring is now handled by Metricbeat (see docker-compose.monitor.yml)

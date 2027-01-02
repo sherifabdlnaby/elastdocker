@@ -1,0 +1,21 @@
+# Collects the health of APM Server, when the apm-server add-on runs.
+receivers:
+  metricbeatreceiver/apm-server:
+    metricbeat:
+      modules:
+        - module: beat
+          xpack.enabled: true
+          period: 10s
+          hosts: [http://apm-server:5066]
+
+processors:
+  transform/apm-server:
+    log_statements:
+      - set(log.attributes["elasticsearch.index"], ".monitoring-beats-8-mb")
+
+service:
+  pipelines:
+    logs/apm-server:
+      receivers: [metricbeatreceiver/apm-server]
+      processors: [transform/apm-server]
+      exporters: [elasticsearch]
