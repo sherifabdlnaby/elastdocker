@@ -96,8 +96,13 @@ services:
       - "${ELK_BIND_ADDR:+${ELK_BIND_ADDR}:}${ELK_TRANSPORT_PORT:-9300}:9300"
 
   kibana:
-    <<: [*restart, *after-elasticsearch]
+    <<: *restart
     labels: *monitored
+    # Kibana sets itself up once. That times out while the nodes of the nodes add-on join.
+    depends_on:
+      elasticsearch: {condition: service_healthy}
+      elasticsearch-1: &healthy-addon {condition: service_healthy, required: false}
+      elasticsearch-2: *healthy-addon
     image: ${KIBANA_IMAGE_NAME:-elastdocker/kibana}:${ELK_VERSION:-9.6.0}
     build:
       context: kibana/
