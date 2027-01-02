@@ -67,6 +67,24 @@ arg "[addon]" var=#true help="add-on(s) to start beside the core stack" {
 '''
 run = "scripts/start.sh '{{vars.elk_compose}}' $usage_addon"
 
+[tasks."elk:add"]
+description = "Add add-ons to .env and start them (no name: list them)"
+quiet = true
+usage = '''
+arg "[addon]" var=#true help="add-on(s) to add"
+complete "addon" run="docker compose config --profiles"
+'''
+run = "scripts/addons.sh '{{vars.elk_compose}}' add $usage_addon"
+
+[tasks."elk:remove"]
+description = "Take add-ons out of .env and stop them"
+quiet = true
+usage = '''
+arg "<addon>" var=#true help="add-on(s) to remove"
+complete "addon" run="docker compose config --profiles"
+'''
+run = "scripts/addons.sh '{{vars.elk_compose}}' remove $usage_addon"
+
 [tasks."elk:verify"]
 description = "Send a log, a metric and a trace, and check that they arrive in Elasticsearch"
 quiet = true

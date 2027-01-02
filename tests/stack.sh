@@ -12,7 +12,7 @@ test_core() {
   mise run elk:verify
   check "the license is a trial" holds "$(mise run elk:license)" 'trial, active'
   check "Kibana has the Claude Code dashboard" eventually dashboard claude-code
-  check "a second start changes nothing" same_containers
+  check "a second start changes nothing" same_containers start
   check "an unknown add-on stops the start" fails mise run elk nope
 
   docker compose stop elasticsearch
@@ -77,7 +77,8 @@ test_boxes() {
   printf 'COMPOSE_PROJECT_NAME=%s\nELK_NETWORK_NAME=%s\n' elktest-box elktest-box >"$work/box/.env"
   echo 'services: {docker: {extra_hosts: [host.docker.internal:host-gateway]}}' >"$work/box/docker-compose.override.yml"
   (cd "$work/box" && mise run elk:ship "http://host.docker.internal:$ELK_OTLP_PORT")
-  check "the shipper of a machine sends its logs" eventually has 'logs-docker-default' '{"exists":{"field":"container.name"}}'
+  docker run --name "$COMPOSE_PROJECT_NAME-app" alpine echo "from-a-container-on-another-machine"
+  check "the shipper of a machine sends its logs" eventually has 'logs-docker-default' "{\"term\":{\"container.name\":\"$COMPOSE_PROJECT_NAME-app\"}}"
   check "the shipper of a machine sends its metrics" eventually has 'metrics-hostmetricsreceiver.otel-default' '{"match_all":{}}'
   servers filebeat up --detach
   check "the Filebeat of a machine sends its logs through Logstash" eventually \
@@ -93,6 +94,33 @@ test_demo() {
   check "orders work" absent 'traces-*' "$(failed_orders)"
   curl -sf -o /dev/null -X POST "http://localhost:$ELK_DEMO_PORT/break"
   check "the switch breaks the payments" eventually has 'traces-*' "$(failed_orders)"
+}
+
+test_addons() {
+  cp .env .env.before
+  start docker
+  check "an add-on that runs does not need .env" cmp .env .env.before
+  check "an unknown add-on changes nothing" fails mise run elk:add demo nope
+  check "an add-on without its key changes nothing" fails mise run elk:add tailscale
+  check ".env is as it was" cmp .env .env.before
+
+  chmod 600 .env
+  mise run elk:add demo prometheus
+  check ".env has the add-ons" grep -qx 'COMPOSE_PROFILES=demo,prometheus' .env
+  check ".env has the rest too" grep -qxF "$(grep ^ELK_PORT .env.before)" .env
+  check ".env keeps its permissions" holds "$(ls -l .env)" '-rw-------'
+  check "the list shows what is on" holds "$(mise run elk:add | grep ^prometheus)" '✅ on'
+  check "a second add changes nothing" same_containers mise run elk:add demo
+
+  mise run elk:remove demo docker
+  check ".env lost the add-on" grep -qx 'COMPOSE_PROFILES=prometheus' .env
+  check "only the named add-ons stop" holds "$(docker compose --profile '*' ps --all --format '{{.Label "elastdocker.addon"}}' | sort -u | xargs)" prometheus
+  check "a second remove changes nothing" same_containers mise run elk:remove demo
+  check "nodes stay, for the data on them" fails mise run elk:remove nodes
+  docker compose down
+  mise run elk:remove prometheus
+  check "a stack that is down stays down" holds "[$(docker compose ps --quiet)]" '[]'
+  start
 }
 
 test_fleet() {

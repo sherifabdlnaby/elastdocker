@@ -12,6 +12,32 @@ port() { # <service> <container port>: the port on this machine
   echo "${address##*:}"
 }
 
+as_lines() { # <name or list,of,names>...: sorted, each one once
+  printf '%s\n' "$@" | tr , '\n' | sed '/^$/d' | sort -u
+}
+
+running_addons() { as_lines "$("${compose[@]}" --profile '*' ps --format '{{.Label "elastdocker.addon"}}')"; }
+
+check_names() { # <add-ons>
+  local available unknown
+  available=$("${compose[@]}" config --profiles | sort)
+  unknown=$(comm -23 <(as_lines "$1") <(echo "$available"))
+  [ -z "$unknown" ] || {
+    echo "There is no add-on named:" "$unknown" >&2
+    echo "Name one or more of:" "$available" >&2
+    return 1
+  }
+}
+
+check_addons() { # <add-ons>: they exist, and have what they need
+  check_names "$1"
+  if grep -qx tailscale <<<"$1" && [ -z "${TS_AUTHKEY:-}" ]; then
+    echo "The tailscale add-on needs an auth key. Create one at https://login.tailscale.com/admin/settings/keys" >&2
+    echo "and set TS_AUTHKEY in .env." >&2
+    return 1
+  fi
+}
+
 elasticsearch() { # <path> [curl options]
   local path=$1
   shift

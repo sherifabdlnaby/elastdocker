@@ -3,22 +3,8 @@
 # shellcheck disable=SC1091,SC2154
 . "$(dirname "$0")/lib.sh"
 
-available=$("${compose[@]}" config --profiles)
-running=$("${compose[@]}" --profile '*' ps --format '{{.Label "elastdocker.addon"}}')
-addons=$(printf '%s\n' "$@" "${COMPOSE_PROFILES:-}" "$running" | tr , '\n' | sed '/^$/d' | sort -u)
-
-unknown=$(comm -23 <(echo "$addons" | sed '/^$/d') <(echo "$available" | sort))
-if [ -n "$unknown" ]; then
-  echo "There is no add-on named:" "$unknown" >&2
-  echo "Name one or more of:" "$available" >&2
-  exit 1
-fi
-
-if grep -qx tailscale <<<"$addons" && [ -z "${TS_AUTHKEY:-}" ]; then
-  echo "The tailscale add-on needs an auth key. Create one at https://login.tailscale.com/admin/settings/keys" >&2
-  echo "and set TS_AUTHKEY in .env." >&2
-  exit 1
-fi
+addons=$(as_lines "$@" "${COMPOSE_PROFILES:-}" "$(running_addons)")
+check_addons "$addons"
 
 COMPOSE_PROFILES=$(echo "$addons" | paste -sd, -)
 export COMPOSE_PROFILES

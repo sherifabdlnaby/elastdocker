@@ -216,7 +216,7 @@ services:
   docker:
     <<: *agent
     profiles: [docker]
-    labels: {<<: *monitored, elastdocker.addon: docker}
+    labels: {<<: *monitored, elastdocker.addon: docker, elastdocker.about: "Logs and metrics of the containers on this machine"}
     depends_on:
       collector:
         condition: service_healthy
@@ -232,12 +232,12 @@ services:
 
   demo-shop:
     <<: &demo
-      build: demo/
       image: elastdocker/demo
+      pull_policy: never
       restart: unless-stopped
       init: true
       profiles: [demo]
-      labels: {elastdocker.addon: demo}
+      labels: {elastdocker.addon: demo, elastdocker.about: "A small shop app that sends logs, metrics and traces"}
     depends_on:
       demo-payments:
         condition: service_started
@@ -252,6 +252,7 @@ services:
 
   demo-payments:
     <<: *demo
+    build: demo/
     command: [opentelemetry-instrument, python, payments.py]
     depends_on:
       collector:
@@ -264,7 +265,7 @@ services:
     image: ${ELASTIC_AGENT_IMAGE_NAME:-docker.elastic.co/elastic-agent/elastic-agent}:${ELK_VERSION:-9.6.0}
     restart: unless-stopped
     profiles: [fleet]
-    labels: {elastdocker.addon: fleet}
+    labels: {elastdocker.addon: fleet, elastdocker.about: "Fleet Server, for Elastic Agents, integrations and Elastic Security"}
     depends_on:
       kibana:
         condition: service_healthy
@@ -305,7 +306,7 @@ services:
       context: apm-server/
       args: *build-args
     profiles: [apm-server]
-    labels: {elastdocker.addon: apm-server}
+    labels: {elastdocker.addon: apm-server, elastdocker.about: "APM Server, for apps with an Elastic APM agent"}
     entrypoint:
       - sh
       - -c
@@ -326,7 +327,7 @@ services:
     <<: [*restart, *after-elasticsearch]
     image: ${ELASTICSEARCH_EXPORTER_IMAGE:-quay.io/prometheuscommunity/elasticsearch-exporter:v1.11.0}
     profiles: [prometheus]
-    labels: {elastdocker.addon: prometheus}
+    labels: {elastdocker.addon: prometheus, elastdocker.about: "Prometheus exporter for the metrics of Elasticsearch"}
     user: "1000"
     entrypoint:
       - sh
@@ -345,7 +346,7 @@ services:
     image: tailscale/tailscale:v1.104.7
     restart: unless-stopped
     profiles: [tailscale]
-    labels: {elastdocker.addon: tailscale}
+    labels: {elastdocker.addon: tailscale, elastdocker.about: "Kibana and the collector on your tailnet"}
     depends_on:
       kibana:
         condition: service_healthy
@@ -370,7 +371,7 @@ services:
   elasticsearch-1:
     <<: [*elasticsearch, *after-elasticsearch]
     profiles: [nodes]
-    labels: {<<: *monitored, elastdocker.addon: nodes}
+    labels: {<<: *monitored, elastdocker.addon: nodes, elastdocker.about: Two more Elasticsearch nodes}
     environment:
       <<: *elasticsearch-env
       ELASTIC_NODE_NAME: ${ELASTIC_NODE_NAME_1:-elastdocker-node-1}

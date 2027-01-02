@@ -28,7 +28,7 @@ finish() { # <exit code>
   if [ "$1" != 0 ]; then
     echo "━━ failed, in $PWD"
     docker compose --profile '*' ps --all
-    docker compose --profile '*' logs --tail 25
+    docker compose --profile '*' logs --tail 200
   fi
   [ -n "${KEEP:-}" ] && return
   servers recipes down --volumes --remove-orphans >/dev/null 2>&1
@@ -118,11 +118,11 @@ service() { # a service on the Applications screen
     jq -e --arg name "$1" 'any(.items[]; .serviceName == $name)'
 }
 
-same_containers() {
+same_containers() { # <command...>
   local before after
-  before=$(docker compose ps --format '{{.ID}} {{.Service}}' | sort)
-  start
-  after=$(docker compose ps --format '{{.ID}} {{.Service}}' | sort)
+  before=$(docker compose --profile '*' ps --format '{{.ID}} {{.Service}}' | sort)
+  "$@"
+  after=$(docker compose --profile '*' ps --format '{{.ID}} {{.Service}}' | sort)
   [ "$before" = "$after" ] || {
     diff <(echo "$before") <(echo "$after"); return 1
   }

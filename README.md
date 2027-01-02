@@ -304,9 +304,18 @@ mise run elk docker demo    # the core stack + the docker and demo add-ons
 | `prometheus` | Prometheus Exporter for Elasticsearch Metrics.                                                             |
 | `nodes`      | Two extra Elasticsearch nodes, recommended for experimenting only.                                         |
 
-- You can add an add-on while the stack is running, just run the command again with the name of the add-on.
-- To stop an add-on, run `mise run elk:stop` followed by the name of its container, for example `mise run elk:stop docker`. Use `mise run elk:ps` to see the names.
-- To always start the same add-ons, set `COMPOSE_PROFILES=docker,demo` in `.env`.
+You can add an add-on while the stack is running, just run the command again with the name of the add-on.
+
+To always start the same add-ons, save them in your `.env` instead:
+
+```bash
+mise run elk:add                 # list the add-ons, and which ones are on
+mise run elk:add docker demo     # save them in .env, and start them
+mise run elk:remove demo         # stop it, and remove it from .env
+```
+
+- `elk:add` and `elk:remove` edit `COMPOSE_PROFILES` in `.env`, so `mise run elk` and `docker compose up -d` will start the same add-ons later.
+- `elk:remove` also stops an add-on that you started without `elk:add`. The `nodes` add-on can't be removed, because the cluster depends on its nodes after they join.
 - Add-ons are Docker Compose profiles, so without mise you can use `docker compose --profile docker up -d`.
 
 > ⚠️ The `docker` add-on needs access to the Docker socket and the filesystem of your host to be able to read the logs and metrics.
