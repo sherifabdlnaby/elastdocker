@@ -19,6 +19,7 @@ run() { # <scenario>
     trap 'finish $?' EXIT
     set -e
     "test_$1"
+    check "no data is outside of a data stream" only_data_streams
     no_deprecations
   )
 }
@@ -85,6 +86,12 @@ count() { # <index> <query>
 }
 has() { [ "$(count "$1" "$2")" -gt 0 ]; }
 absent() { [ "$(count "$1" "$2")" = 0 ]; }
+
+# Kibana does not find logs, metrics and traces that are in a plain index.
+only_data_streams() {
+  elasticsearch '/_resolve/index/logs-*,metrics-*,traces-*,.monitoring-*?expand_wildcards=all' |
+    jq -e '[.indices[] | select(.data_stream == null) | .name] | if . == [] then true else (., false) end'
+}
 
 failed_orders() {
   echo '{"bool":{"filter":[{"term":{"resource.attributes.service.name":"demo-payments"}},{"term":{"status.code":"Error"}}]}}'

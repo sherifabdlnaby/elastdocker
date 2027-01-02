@@ -8,4 +8,10 @@ if [[ $(api GET '/_license?filter_path=license.status,license.type') == *'"expir
   api POST '/_license/start_basic?acknowledge=true'
 fi
 
-[[ $(api GET '/_cluster/health?wait_for_status=yellow&timeout=5s') =~ \"status\":\"(yellow|green)\" ]]
+[[ $(api GET '/_cluster/health?wait_for_status=yellow&timeout=5s') =~ \"status\":\"(yellow|green)\" ]] || exit 1
+
+# Data that arrives before these templates goes to a plain index, where the screens of Kibana can't find it.
+templates=$(api GET '/_index_template?filter_path=index_templates.name')
+for name in logs {logs,metrics,traces}-otel@template traces-apm@template .monitoring-{es,kibana,logstash,beats}-mb; do
+  [[ $templates == *"\"$name\""* ]] || exit 1
+done
