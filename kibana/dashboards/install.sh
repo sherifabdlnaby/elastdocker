@@ -11,7 +11,7 @@ kibana() { # <method> <dashboard> [curl options]
 
 for file in *.json; do
   id=${file%.json}
-  [ "$(kibana GET "$id" -o /dev/null -w '%{http_code}')" = 404 ] || continue
+  if [ "$(kibana GET "$id" -o /dev/null -w '%{http_code}')" = 200 ]; then continue; fi
   echo "Creating the dashboard $id"
   kibana PUT "$id" --fail-with-body -o /dev/null -d "@$file"
 done
