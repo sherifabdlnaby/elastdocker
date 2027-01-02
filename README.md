@@ -117,7 +117,7 @@ Elastic Agent automatically discovers containers, and ships their logs and metri
 
 - [Docker](https://docs.docker.com/install/) `25` or higher with Docker Compose `v2.30` or higher
 - 8GB RAM, as the stack uses around 5GB on average before adding your data and add-ons. (For Windows and macOS make sure Docker's VM has 8GB+ memory.)
-- [mise](https://mise.jdx.dev) `2026.12.14` or newer. It is recommended, as all stack and dev commands are mise tasks, but you can also use `docker compose` directly.
+- [mise](https://mise.jdx.dev) `2026.12.14` or newer. All stack and dev commands are mise tasks. If you used the old `make` commands before, see [Moving from `make`](#moving-from-make).
 
 <details>
 <summary><b>Install mise (first time on this machine)</b></summary>
@@ -250,6 +250,9 @@ mise run elk:prune
 
 ### Moving from `make`
 
+<details><summary>Expand to see the mise command for each old <code>make</code> command</summary>
+<p>
+
 The `Makefile` is gone; the stack now needs [mise](https://mise.jdx.dev) (see [Requirements](#requirements)). Each old command maps to a mise task with the same compose files, flags, and services:
 
 | Old command                                  | New command                        |
@@ -275,6 +278,9 @@ The `Makefile` is gone; the stack now needs [mise](https://mise.jdx.dev) (see [R
 | `make help`                                  | `mise tasks`                       |
 
 `elk:rm` and `elk:prune` ask for confirmation; pass `-y` before the task name to skip it (`mise run -y elk:prune`).
+
+</p>
+</details>
 
 ## Add-ons
 
