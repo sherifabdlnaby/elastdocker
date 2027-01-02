@@ -2,6 +2,7 @@
 # Starts the stack from a fresh copy of this repo, with its own name, ports and data, and checks one scenario.
 #   tests/stack.sh <scenario>...      with no scenario, it lists them
 #   KEEP=1                            leaves the stack of the last scenario running
+# shellcheck disable=SC1091,SC2154
 set -euo pipefail
 repo=$(cd "$(dirname "$0")/.." && pwd)
 source "$repo/tests/lib.sh"
@@ -130,7 +131,7 @@ test_forward() {
   done
 }
 
-# A v5 stack with its own password and data, then the v6 files on top, as `git pull` does.
+# A v5 stack with its own password and data, then the files of this version on top, as `git pull` does.
 test_upgrade() {
   git -C "$repo" archive v5.3.0 | tar -x -C "$work/v5"
   cd "$work/v5"

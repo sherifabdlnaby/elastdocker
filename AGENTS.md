@@ -57,7 +57,7 @@ Linter configs live beside `.config/hk.pkl` in `.config/`. Each step routes to i
 
 - `.github/workflows/lint.yml` runs `mise run check --github-annotations --sarif hk.sarif` (`--pr` on PRs, `--all` on push/schedule/dispatch) with read-only permissions; separate `sarif` and `comment` jobs upload SARIF to Code Scanning and maintain one sticky PR comment pointing at `mise run check --fix`. Keep this green by running `mise run check --all` locally.
 - `.github/workflows/smoke-test.yml` runs every scenario of `tests/stack.sh` on its own runner with `mise run test:stack <scenario>`, and Trivy-scans the built Elasticsearch image to the Security tab. The `smoke` job passes when every scenario passed.
-- `.github/workflows/release.yml` tags and publishes a release when a PR merges. Each PR needs one label: `release:major`, `release:minor`, `release:patch`, or `release:skip`.
+- `.github/workflows/release.yml` tags and publishes a release when a PR merges. Each PR needs one label: `release:major`, `release:minor`, `release:patch`, or `release:skip`. The major version of a release follows the major version of Elasticsearch: `release:major` moves to it, and bumps the minor version when it is there already. Text for a release goes in `.github/release-notes/<tag>.md`.
 
 ## Extending the setup
 

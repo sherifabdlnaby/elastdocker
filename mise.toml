@@ -256,25 +256,21 @@ description = "Stop the stack and DELETE its data (irreversible)"
 confirm = "Delete ALL containers and data of the stack? This cannot be undone."
 run = '{{vars.elk_compose}} --profile "*" down --remove-orphans --volumes'
 
-# The names of v5.
+# Shortcuts for add-ons.
 [tasks."elk:all"]
-description = "Same as: mise run elk docker prometheus"
-hide = true
+description = "Build & start ELK plus the docker and prometheus add-ons"
 run = [{ task = "elk", args = ["docker", "prometheus"] }]
 
 [tasks."elk:monitoring"]
-description = "Same as: mise run elk prometheus"
-hide = true
+description = "Start the Prometheus exporter"
 run = [{ task = "elk", args = ["prometheus"] }]
 
 [tasks."elk:nodes"]
-description = "Same as: mise run elk nodes"
-hide = true
+description = "Start two extra Elasticsearch nodes"
 run = [{ task = "elk", args = ["nodes"] }]
 
 [tasks."elk:collect-docker-logs"]
-description = "Same as: mise run elk docker"
-hide = true
+description = "Start collecting the logs and metrics of Docker containers"
 run = [{ task = "elk", args = ["docker"] }]
 
 [tasks."elk:keystore:upgrade"]
