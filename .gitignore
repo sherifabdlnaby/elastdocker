@@ -1,9 +1,10 @@
 .idea/
 .DS_Store
 /secrets
+/.env
+/recipes.env
 .env.local
 .env.*.local
-tools/elastalert/rules/*
 mise.local.toml
 mise.local.lock
 hk.local.pkl

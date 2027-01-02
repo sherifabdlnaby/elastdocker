@@ -1,0 +1,15 @@
+# Collects metrics from every Prometheus target that you list. Its settings are in recipes.env.
+receivers:
+  prometheus:
+    config:
+      scrape_configs:
+        - job_name: recipes
+          scrape_interval: 30s
+          static_configs:
+            - targets: ${env:PROMETHEUS_TARGETS}
+
+service:
+  pipelines:
+    metrics/prometheus:
+      receivers: [prometheus]
+      exporters: [otlp_http/metrics]

@@ -1,0 +1,7 @@
+# The health check of the container. start.sh adds this file to every collector.
+extensions:
+  health_check:
+    endpoint: 127.0.0.1:13133
+
+service:
+  extensions: [health_check]

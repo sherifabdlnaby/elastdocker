@@ -1,0 +1,87 @@
+# Collects the metrics and the logs of the stack. Both go straight to Elasticsearch, not through Logstash or the
+# collector, so they arrive when one of these has a problem.
+receivers:
+  filebeatreceiver:
+    path.data: /data
+    filebeat:
+      inputs:
+        - id: elasticsearch
+          type: filestream
+          paths: [/logs/elasticsearch*/*.json]
+          parsers:
+            - ndjson: {target: "", expand_keys: true, overwrite_keys: true, add_error_key: true}
+          fields_under_root: true
+          fields: {service.type: elasticsearch}
+        - id: kibana
+          type: filestream
+          paths: [/logs/kibana/*.json]
+          parsers:
+            - ndjson: {target: "", expand_keys: true, overwrite_keys: true, add_error_key: true}
+          fields_under_root: true
+          fields: {event.dataset: kibana.log, service.type: kibana}
+        - id: logstash
+          type: filestream
+          paths: [/logs/logstash/logstash-*.log]
+          parsers:
+            - multiline: {type: pattern, pattern: '^\[', negate: true, match: after}
+          fields_under_root: true
+          fields: {event.dataset: logstash.log, service.type: logstash}
+          processors:
+            - dissect:
+                tokenizer: "[%{time}][%{log.level}][%{log.logger}]%{message}"
+                trim_values: all
+                target_prefix: ""
+                overwrite_keys: true
+            - timestamp:
+                field: time
+                layouts: ["2006-01-02T15:04:05,000"]
+            - drop_fields: {fields: [time], ignore_missing: true}
+  metricbeatreceiver:
+    metricbeat:
+      modules:
+        - module: elasticsearch
+          xpack.enabled: true
+          period: 10s
+          scope: cluster
+          hosts: [https://elasticsearch:9200]
+          username: ${file:/credentials/username}
+          password: ${file:/credentials/password}
+          ssl.certificate_authorities: [/certs/ca.crt]
+        - module: kibana
+          xpack.enabled: true
+          period: 10s
+          hosts: [https://kibana:5601]
+          username: ${file:/credentials/username}
+          password: ${file:/credentials/password}
+          ssl.certificate_authorities: [/certs/ca.crt]
+        - module: logstash
+          xpack.enabled: true
+          period: 10s
+          hosts: [http://logstash:9600]
+  prometheus:
+    config:
+      scrape_configs:
+        - job_name: collector
+          scrape_interval: 30s
+          static_configs:
+            - targets: [collector:8888]
+
+processors:
+  transform:
+    log_statements:
+      - set(log.attributes["elasticsearch.index"], ".monitoring-es-8-mb") where log.body["event"]["module"] == "elasticsearch"
+      - set(log.attributes["elasticsearch.index"], ".monitoring-kibana-8-mb") where log.body["event"]["module"] == "kibana"
+      - set(log.attributes["elasticsearch.index"], ".monitoring-logstash-8-mb") where log.body["event"]["module"] == "logstash"
+      - set(log.attributes["data_stream.dataset"], log.body["event"]["dataset"]) where log.body["input"]["type"] == "filestream"
+      - set(log.attributes["data_stream.namespace"], "default") where log.body["input"]["type"] == "filestream"
+      - delete_key(log.body, "host") where log.body["input"]["type"] == "filestream" # the name of this container
+
+service:
+  pipelines:
+    logs:
+      receivers: [metricbeatreceiver, filebeatreceiver]
+      processors: [transform]
+      exporters: [elasticsearch]
+    metrics:
+      receivers: [prometheus]
+      exporters: [otlp_http/metrics]

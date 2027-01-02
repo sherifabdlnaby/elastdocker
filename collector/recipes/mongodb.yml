@@ -1,0 +1,15 @@
+# Collects metrics from MongoDB. Its settings are in recipes.env.
+receivers:
+  mongodb:
+    hosts:
+      - endpoint: ${env:MONGODB_ENDPOINT}
+    username: ${env:MONGODB_USER}
+    password: ${env:MONGODB_PASSWORD}
+    tls:
+      insecure: true
+
+service:
+  pipelines:
+    metrics/mongodb:
+      receivers: [mongodb]
+      exporters: [otlp_http/metrics]

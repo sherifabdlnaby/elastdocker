@@ -1,162 +1,425 @@
-# To Join any other app setup using another network, change name and set external = true
-networks:
-  default:
-    name: ${ELK_NETWORK_NAME:-elastic}
-    external: false
+name: elastic
 
-# will contain all elasticsearch data.
-volumes:
-  elasticsearch-data:
+# Set any ${VARIABLE} of this file in .env. See .env.example.
 
-secrets:
-  elasticsearch.keystore:
-    file: ./secrets/keystore/elasticsearch.keystore
-  elasticsearch.service_tokens:
-    file: ./secrets/service_tokens
-  elastic.ca:
-    file: ./secrets/certs/ca/ca.crt
-  elasticsearch.certificate:
-    file: ./secrets/certs/elasticsearch/elasticsearch.crt
-  elasticsearch.key:
-    file: ./secrets/certs/elasticsearch/elasticsearch.key
-  kibana.certificate:
-    file: ./secrets/certs/kibana/kibana.crt
-  kibana.key:
-    file: ./secrets/certs/kibana/kibana.key
-  apm-server.certificate:
-    file: ./secrets/certs/apm-server/apm-server.crt
-  apm-server.key:
-    file: ./secrets/certs/apm-server/apm-server.key
+x-build-args: &build-args
+  ELK_VERSION: ${ELK_VERSION:-9.6.0}
+
+x-restart: &restart
+  restart: unless-stopped
+  init: true
+
+x-after-elasticsearch: &after-elasticsearch
+  depends_on:
+    elasticsearch:
+      condition: service_healthy
+
+# The elasticsearch service builds this image. A second service with `build` would give it a new ID on each start.
+x-elasticsearch-image: &elasticsearch-image
+  image: ${ELASTICSEARCH_IMAGE_NAME:-elastdocker/elasticsearch}:${ELK_VERSION:-9.6.0}
+  pull_policy: never
+
+x-elasticsearch-env: &elasticsearch-env
+  ELASTIC_PASSWORD: ${ELASTIC_PASSWORD:-changeme}
+  ELASTIC_CLUSTER_NAME: ${ELASTIC_CLUSTER_NAME:-elastdocker-cluster}
+  ELASTIC_NODE_NAME: ${ELASTIC_NODE_NAME:-elastdocker-node-0}
+  ELASTIC_INIT_MASTER_NODE: ${ELASTIC_INIT_MASTER_NODE:-elastdocker-node-0}
+  ELASTIC_DISCOVERY_SEEDS: ${ELASTIC_DISCOVERY_SEEDS:-elasticsearch}
+  ELK_LICENSE: ${ELK_LICENSE:-trial}
+  # Writes the log to files for the monitor, beside the one of the container.
+  ES_LOG_STYLE: file
+  ES_JAVA_OPTS: -Xmx${ELASTICSEARCH_HEAP:-1024m} -Xms${ELASTICSEARCH_HEAP:-1024m} -Des.enforce.bootstrap.checks=true
+  # Keeps the heap out of swap. Off by default: rootless Docker and Podman can't raise the memlock limit.
+  bootstrap.memory_lock: ${ELASTICSEARCH_MEMORY_LOCK:-false}
+
+# The docker add-on leaves out the logs of containers with this label.
+x-monitored: &monitored {co.elastic.logs/enabled: "false"}
+
+x-elasticsearch: &elasticsearch
+  <<: [*restart, *elasticsearch-image]
+  labels: *monitored
+  ulimits:
+    memlock: -1
+    nofile: 200000
+
+x-agent: &agent
+  <<: *after-elasticsearch
+  restart: unless-stopped
+  labels: *monitored
+  entrypoint: [/usr/bin/tini, --, bash, /config/start.sh]
+  healthcheck:
+    test: curl -sf http://127.0.0.1:13133
+    interval: 10s
+    timeout: 5s
+    retries: 6
+    start_period: 1m
+    start_interval: 1s
+  image: ${ELASTIC_AGENT_IMAGE_NAME:-docker.elastic.co/elastic-agent/elastic-agent}:${ELK_VERSION:-9.6.0}
 
 services:
+  # Runs on every start, creates what is missing in ./secrets, and exits.
+  setup:
+    <<: *elasticsearch-image
+    user: "0"
+    command: bash /setup/setup.sh
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      ELASTIC_PASSWORD: ${ELASTIC_PASSWORD:-changeme}
+    volumes:
+      - ./setup:/setup:ro
+      - ./elasticsearch/config/roles.yml:/usr/share/elasticsearch/config/roles.yml:ro
+      - ./secrets:/secrets
+      - logstash-logs:/volumes/logstash-logs
+      - monitor-data:/volumes/monitor-data
+
   elasticsearch:
-    image: ${ELASTICSEARCH_IMAGE_NAME}:${ELK_VERSION}
+    <<: *elasticsearch
     build:
       context: elasticsearch/
-      args:
-        ELK_VERSION: ${ELK_VERSION}
-    restart: unless-stopped
-    init: true
-    environment:
-      ELASTIC_USERNAME: ${ELASTIC_USERNAME}
-      ELASTIC_PASSWORD: ${ELASTIC_PASSWORD}
-      ELASTIC_CLUSTER_NAME: ${ELASTIC_CLUSTER_NAME}
-      ELASTIC_NODE_NAME: ${ELASTIC_NODE_NAME}
-      ELASTIC_INIT_MASTER_NODE: ${ELASTIC_INIT_MASTER_NODE}
-      ELASTIC_DISCOVERY_SEEDS: ${ELASTIC_DISCOVERY_SEEDS}
-      ELASTICSEARCH_PORT: ${ELASTICSEARCH_PORT}
-      ES_JAVA_OPTS: "-Xmx${ELASTICSEARCH_HEAP} -Xms${ELASTICSEARCH_HEAP} -Des.enforce.bootstrap.checks=true -Dlog4j2.formatMsgNoLookups=true"
-      # Lock the JVM heap into RAM to avoid swap-induced GC stalls. Disabled by
-      # default because rootless container backends (e.g. rootless podman) cap
-      # RLIMIT_MEMLOCK far below the heap size, which fails the enforced bootstrap
-      # check. Set to "true" on rootful Docker / production where mlockall works.
-      bootstrap.memory_lock: "${ELASTICSEARCH_MEMORY_LOCK:-false}"
+      args: *build-args
+    depends_on:
+      setup:
+        condition: service_completed_successfully
+    environment: *elasticsearch-env
     volumes:
       - elasticsearch-data:/usr/share/elasticsearch/data
-      - ./elasticsearch/config/elasticsearch.yml:/usr/share/elasticsearch/config/elasticsearch.yml
-      - ./elasticsearch/config/log4j2.properties:/usr/share/elasticsearch/config/log4j2.properties
-    secrets:
-      - source: elasticsearch.keystore
-        target: /usr/share/elasticsearch/config/elasticsearch.keystore
-      - source: elasticsearch.service_tokens
-        target: /usr/share/elasticsearch/config/service_tokens
-      - source: elastic.ca
-        target: /usr/share/elasticsearch/config/certs/ca.crt
-      - source: elasticsearch.certificate
-        target: /usr/share/elasticsearch/config/certs/elasticsearch.crt
-      - source: elasticsearch.key
-        target: /usr/share/elasticsearch/config/certs/elasticsearch.key
+      - elasticsearch-logs:/usr/share/elasticsearch/logs
+      - &es-config ./elasticsearch/config/elasticsearch.yml:/usr/share/elasticsearch/config/elasticsearch.yml
+      - &es-roles ./elasticsearch/config/roles.yml:/usr/share/elasticsearch/config/roles.yml
+      - &es-setup ./secrets/elasticsearch:/usr/share/elasticsearch/config/setup
+      - &es-cert ./secrets/certs/elasticsearch:/usr/share/elasticsearch/config/certs/elasticsearch:ro
+      - &es-ca ./secrets/certs/ca:/usr/share/elasticsearch/config/certs/ca:ro
     ports:
-      - "${ELK_BIND_ADDR:+${ELK_BIND_ADDR}:}${ELK_PORT:-${ELASTICSEARCH_PORT}}:${ELASTICSEARCH_PORT}"
+      - "${ELK_BIND_ADDR:+${ELK_BIND_ADDR}:}${ELK_PORT:-9200}:9200"
       - "${ELK_BIND_ADDR:+${ELK_BIND_ADDR}:}${ELK_TRANSPORT_PORT:-9300}:9300"
-    ulimits:
-      memlock:
-        soft: -1
-        hard: -1
-      nofile:
-        soft: 200000
-        hard: 200000
+
+  kibana:
+    <<: *restart
+    labels: *monitored
+    # Kibana sets itself up once. That times out while the nodes of the nodes add-on join.
+    depends_on:
+      elasticsearch: {condition: service_healthy}
+      elasticsearch-1: &healthy-addon {condition: service_healthy, required: false}
+      elasticsearch-2: *healthy-addon
+    image: ${KIBANA_IMAGE_NAME:-elastdocker/kibana}:${ELK_VERSION:-9.6.0}
+    build:
+      context: kibana/
+      args: *build-args
+    command: /usr/local/bin/kibana-docker -c config/kibana.yml -c /credentials/kibana.yml
+    environment:
+      ELASTICSEARCH_HOST_PORT: https://elasticsearch:9200
+      FLEET_SERVER_URL: ${FLEET_SERVER_URL:-https://fleet-server:8220}
+      FLEET_ELASTICSEARCH_URL: ${FLEET_ELASTICSEARCH_URL:-https://elasticsearch:9200}
+      KIBANA_ENCRYPTION_KEY: ${KIBANA_ENCRYPTION_KEY:-C1tHnfrlfxSPxPlQ8BlgPB5qMNRtg5V5}
+      KIBANA_SAVED_OBJECTS_ENCRYPTION_KEY: ${KIBANA_SAVED_OBJECTS_ENCRYPTION_KEY:-D12GTfrlfxSPxPlGRBlgPB5qM5GOPDV5}
+      KIBANA_REPORTING_ENCRYPTION_KEY: ${KIBANA_REPORTING_ENCRYPTION_KEY:-RSCueeHKzrqzOVTJhkjt17EMnzM96LlN}
+    volumes:
+      - ./kibana/config/kibana.yml:/usr/share/kibana/config/kibana.yml:ro
+      - kibana-logs:/usr/share/kibana/logs
+      - ./secrets/credentials/kibana:/credentials:ro
+      - ./secrets/certs/kibana:/certs/kibana:ro
+      - ./secrets/certs/ca:/certs/ca:ro
+    ports:
+      - "${ELK_BIND_ADDR:+${ELK_BIND_ADDR}:}${ELK_KIBANA_PORT:-5601}:5601"
     healthcheck:
-      test: ["CMD", "sh", "-c", "curl -sf --insecure https://$ELASTIC_USERNAME:$ELASTIC_PASSWORD@localhost:$ELASTICSEARCH_PORT/_cat/health | grep -ioE 'green|yellow' || echo 'not green/yellow cluster status'"]
+      test: curl -sf --cacert /certs/ca/ca.crt https://localhost:5601/api/status
+      interval: 10s
+      timeout: 10s
+      retries: 12
+      start_period: 5m
+      start_interval: 3s
 
   logstash:
-    image: ${LOGSTASH_IMAGE_NAME}:${ELK_VERSION}
+    <<: [*restart, *after-elasticsearch]
+    labels: *monitored
+    image: ${LOGSTASH_IMAGE_NAME:-elastdocker/logstash}:${ELK_VERSION:-9.6.0}
     build:
       context: logstash/
-      args:
-        ELK_VERSION: $ELK_VERSION
-    restart: unless-stopped
-    init: true
+      args: *build-args
+    # Pipelines read the login of Logstash from ELASTIC_USERNAME and ELASTIC_PASSWORD.
+    entrypoint:
+      - bash
+      - -c
+      - |
+        export ELASTIC_USERNAME="$$(cat /credentials/username)" ELASTIC_PASSWORD="$$(cat /credentials/password)"
+        exec /usr/local/bin/docker-entrypoint
+    environment:
+      ELASTICSEARCH_HOST_PORT: https://elasticsearch:9200
+      LOG_STYLE: file
+      LS_JAVA_OPTS: -Xmx${LOGSTASH_HEAP:-512m} -Xms${LOGSTASH_HEAP:-512m}
     volumes:
       - ./logstash/config/logstash.yml:/usr/share/logstash/config/logstash.yml:ro
       - ./logstash/config/pipelines.yml:/usr/share/logstash/config/pipelines.yml:ro
       - ./logstash/pipeline:/usr/share/logstash/pipeline:ro
-    secrets:
-      - source: elastic.ca
-        target: /certs/ca.crt
-    environment:
-      ELASTIC_USERNAME: ${ELASTIC_USERNAME}
-      ELASTIC_PASSWORD: ${ELASTIC_PASSWORD}
-      ELASTICSEARCH_HOST_PORT: https://${ELASTICSEARCH_HOST}:${ELASTICSEARCH_PORT}
-      LS_JAVA_OPTS: "-Xmx${LOGSTASH_HEAP} -Xms${LOGSTASH_HEAP} -Dlog4j2.formatMsgNoLookups=true"
+      - logstash-logs:/usr/share/logstash/logs
+      - ./secrets/credentials/logstash:/credentials:ro
+      - ./secrets/certs/ca:/certs:ro
     ports:
       - "${ELK_BIND_ADDR:+${ELK_BIND_ADDR}:}${ELK_BEATS_PORT:-5044}:5044"
       - "${ELK_BIND_ADDR:+${ELK_BIND_ADDR}:}${ELK_LOGSTASH_PORT:-9600}:9600"
-    healthcheck:
-      test: ["CMD", "curl", "-s", "-XGET", "http://127.0.0.1:9600"]
 
-  kibana:
-    image: ${KIBANA_IMAGE_NAME}:${ELK_VERSION}
-    build:
-      context: kibana/
-      args:
-        ELK_VERSION: $ELK_VERSION
-    restart: unless-stopped
-    init: true
-    volumes:
-      - ./kibana/config/:/usr/share/kibana/config:ro
+  # Receives logs, metrics and traces from your apps and machines.
+  collector:
+    <<: *agent
+    command: [elasticsearch.yml, collector.yml]
     environment:
-      ELASTIC_USERNAME: ${ELASTIC_USERNAME}
-      ELASTIC_PASSWORD: ${ELASTIC_PASSWORD}
-      ELASTICSEARCH_HOST_PORT: https://${ELASTICSEARCH_HOST}:${ELASTICSEARCH_PORT}
-      KIBANA_PORT: ${KIBANA_PORT}
-      KIBANA_ENCRYPTION_KEY: ${KIBANA_ENCRYPTION_KEY}
-      KIBANA_SAVED_OBJECTS_ENCRYPTION_KEY: ${KIBANA_SAVED_OBJECTS_ENCRYPTION_KEY}
-      KIBANA_REPORTING_ENCRYPTION_KEY: ${KIBANA_REPORTING_ENCRYPTION_KEY}
+      FORWARD_OTLP_ENDPOINT: ${FORWARD_OTLP_ENDPOINT:-}
+      FORWARD_OTLP_HEADERS: ${FORWARD_OTLP_HEADERS:-}
     env_file:
-      - ./secrets/.env.kibana.token
-    secrets:
-      - source: elastic.ca
-        target: /certs/ca.crt
-      - source: kibana.certificate
-        target: /certs/kibana.crt
-      - source: kibana.key
-        target: /certs/kibana.key
+      - path: recipes.env
+        required: false
+    extra_hosts:
+      - host.docker.internal:host-gateway
+    volumes:
+      - ./collector:/config:ro
+      - ./secrets/credentials/collector:/credentials:ro
+      - ./secrets/certs/ca:/certs:ro
+    # These ports have no login, so only this machine can reach them.
     ports:
-      - "${ELK_BIND_ADDR:+${ELK_BIND_ADDR}:}${ELK_KIBANA_PORT:-${KIBANA_PORT}}:${KIBANA_PORT}"
+      - "${ELK_OTLP_BIND_ADDR:-127.0.0.1}:${ELK_OTLP_GRPC_PORT:-4317}:4317"
+      - "${ELK_OTLP_BIND_ADDR:-127.0.0.1}:${ELK_OTLP_PORT:-4318}:4318"
+
+  # Watches the stack itself: its metrics and its logs.
+  monitor:
+    <<: *agent
+    # `up --wait` fails when a container exits that no other one waits for.
+    depends_on:
+      dashboards:
+        condition: service_completed_successfully
+    command: [elasticsearch.yml, monitor.yml]
+    environment:
+      ADDONS: ${COMPOSE_PROFILES:-}
+    volumes:
+      - ./collector:/config:ro
+      - ./secrets/credentials/monitor:/credentials:ro
+      - ./secrets/certs/ca:/certs:ro
+      - monitor-data:/data
+      - elasticsearch-logs:/logs/elasticsearch:ro
+      - elasticsearch-logs-1:/logs/elasticsearch-1:ro
+      - elasticsearch-logs-2:/logs/elasticsearch-2:ro
+      - kibana-logs:/logs/kibana:ro
+      - logstash-logs:/logs/logstash:ro
+
+  # Adds the dashboards of ./kibana/dashboards to Kibana, and exits.
+  dashboards:
+    image: ${ELASTIC_AGENT_IMAGE_NAME:-docker.elastic.co/elastic-agent/elastic-agent}:${ELK_VERSION:-9.6.0}
+    entrypoint: [bash, /dashboards/install.sh]
+    depends_on:
+      kibana:
+        condition: service_healthy
+    environment:
+      ELASTIC_PASSWORD: ${ELASTIC_PASSWORD:-changeme}
+    volumes:
+      - ./kibana/dashboards:/dashboards:ro
+      - ./secrets/certs/ca:/certs:ro
+
+  # Add-ons. Start one with `mise run elk <name>` or `docker compose --profile <name> up -d`.
+
+  # The shipper of this machine. It knows only where to send, so it runs on any other machine too.
+  docker:
+    <<: *agent
+    profiles: [docker]
+    labels: {<<: *monitored, elastdocker.addon: docker, elastdocker.about: "Logs and metrics of the containers on this machine"}
+    depends_on:
+      collector:
+        condition: service_healthy
+    command: docker.yml
+    user: "0"
+    environment:
+      SHIP_TO: ${SHIP_TO:-http://collector:4318}
+    volumes:
+      - ./collector:/config:ro
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - /:/hostfs:ro
+      - docker-data:/data
+
+  demo-shop:
+    <<: &demo
+      image: elastdocker/demo
+      pull_policy: never
+      restart: unless-stopped
+      init: true
+      profiles: [demo]
+      labels: {elastdocker.addon: demo, elastdocker.about: "A small shop app that sends logs, metrics and traces"}
+    depends_on:
+      demo-payments:
+        condition: service_started
+    environment:
+      <<: &demo-env
+        OTEL_EXPORTER_OTLP_ENDPOINT: http://collector:4317
+        OTEL_METRIC_EXPORT_INTERVAL: 15000
+      OTEL_SERVICE_NAME: demo-shop
+      KIBANA_URL: https://localhost:${ELK_KIBANA_PORT:-5601}
+    ports:
+      - "${ELK_BIND_ADDR:-127.0.0.1}:${ELK_DEMO_PORT:-8090}:8080"
+
+  demo-payments:
+    <<: *demo
+    build: demo/
+    command: [opentelemetry-instrument, python, payments.py]
+    depends_on:
+      collector:
+        condition: service_healthy
+    environment:
+      <<: *demo-env
+      OTEL_SERVICE_NAME: demo-payments
+
+  fleet:
+    image: ${ELASTIC_AGENT_IMAGE_NAME:-docker.elastic.co/elastic-agent/elastic-agent}:${ELK_VERSION:-9.6.0}
+    restart: unless-stopped
+    profiles: [fleet]
+    labels: {elastdocker.addon: fleet, elastdocker.about: "Fleet Server, for Elastic Agents, integrations and Elastic Security"}
+    depends_on:
+      kibana:
+        condition: service_healthy
+    hostname: fleet-server
+    environment:
+      FLEET_SERVER_ENABLE: "true"
+      FLEET_SERVER_ELASTICSEARCH_HOST: https://elasticsearch:9200
+      FLEET_SERVER_ELASTICSEARCH_CA: /certs/ca/ca.crt
+      FLEET_SERVER_SERVICE_TOKEN_PATH: /credentials/token
+      FLEET_SERVER_POLICY_ID: fleet-server-policy
+      FLEET_SERVER_CERT: /certs/fleet-server/fleet-server.crt
+      FLEET_SERVER_CERT_KEY: /certs/fleet-server/fleet-server.key
+      FLEET_URL: https://fleet-server:8220
+      FLEET_CA: /certs/ca/ca.crt
+      STATE_PATH: /state
+    volumes:
+      - fleet-data:/state
+      - ./secrets/credentials/fleet-server:/credentials:ro
+      - ./secrets/certs/fleet-server:/certs/fleet-server:ro
+      - ./secrets/certs/ca:/certs/ca:ro
+    ports:
+      - "${ELK_BIND_ADDR:+${ELK_BIND_ADDR}:}${ELK_FLEET_PORT:-8220}:8220"
+    networks:
+      default:
+        aliases: [fleet-server]
+    healthcheck:
+      test: curl -sf --cacert /certs/ca/ca.crt https://localhost:8220/api/status
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 3m
+      start_interval: 3s
 
   apm-server:
-    image: ${APM_SERVER_IMAGE_NAME}:${ELK_VERSION}
+    <<: [*restart, *after-elasticsearch]
+    image: ${APM_SERVER_IMAGE_NAME:-elastdocker/apm-server}:${ELK_VERSION:-9.6.0}
     build:
       context: apm-server/
-      args:
-        ELK_VERSION: $ELK_VERSION
-    restart: unless-stopped
-    init: true
+      args: *build-args
+    profiles: [apm-server]
+    labels: {elastdocker.addon: apm-server, elastdocker.about: "APM Server, for apps with an Elastic APM agent"}
+    entrypoint:
+      - sh
+      - -c
+      - |
+        export APM_USERNAME="$$(cat /credentials/username)" APM_PASSWORD="$$(cat /credentials/password)"
+        exec /usr/share/apm-server/apm-server --environment=container
+    environment:
+      ELASTIC_APM_SECRET_TOKEN: ${ELASTIC_APM_SECRET_TOKEN:-secrettokengoeshere}
     volumes:
       - ./apm-server/config/apm-server.yml:/usr/share/apm-server/apm-server.yml:ro
-    environment:
-      ELASTIC_USERNAME: ${ELASTIC_USERNAME}
-      ELASTIC_PASSWORD: ${ELASTIC_PASSWORD}
-      ELASTICSEARCH_HOST_PORT: https://${ELASTICSEARCH_HOST}:${ELASTICSEARCH_PORT}
-      ELASTIC_APM_SECRET_TOKEN: ${ELASTIC_APM_SECRET_TOKEN}
-      APMSERVER_PORT: ${APMSERVER_PORT}
+      - ./secrets/credentials/apm-server:/credentials:ro
+      - ./secrets/certs/apm-server:/certs/apm-server:ro
+      - ./secrets/certs/ca:/certs/ca:ro
     ports:
-      - "${ELK_BIND_ADDR:+${ELK_BIND_ADDR}:}${ELK_APM_PORT:-${APMSERVER_PORT}}:${APMSERVER_PORT}"
-    secrets:
-      - source: elastic.ca
-        target: /certs/ca.crt
-      - source: apm-server.certificate
-        target: /certs/apm-server.crt
-      - source: apm-server.key
-        target: /certs/apm-server.key
+      - "${ELK_BIND_ADDR:+${ELK_BIND_ADDR}:}${ELK_APM_PORT:-8200}:8200"
+
+  prometheus:
+    <<: [*restart, *after-elasticsearch]
+    image: ${ELASTICSEARCH_EXPORTER_IMAGE:-quay.io/prometheuscommunity/elasticsearch-exporter:v1.11.0}
+    profiles: [prometheus]
+    labels: {elastdocker.addon: prometheus, elastdocker.about: "Prometheus exporter for the metrics of Elasticsearch"}
+    user: "1000"
+    entrypoint:
+      - sh
+      - -c
+      - |
+        export ES_USERNAME="$$(cat /credentials/username)" ES_PASSWORD="$$(cat /credentials/password)"
+        exec /bin/elasticsearch_exporter --es.uri=https://elasticsearch:9200 --es.ca=/certs/ca.crt \
+          --es.indices --collector.clustersettings --collector.snapshots
+    volumes:
+      - ./secrets/credentials/monitor:/credentials:ro
+      - ./secrets/certs/ca:/certs:ro
+    ports:
+      - "${ELK_BIND_ADDR:+${ELK_BIND_ADDR}:}${ELK_EXPORTER_PORT:-9114}:9114"
+
+  tailscale:
+    image: tailscale/tailscale:v1.104.7
+    restart: unless-stopped
+    profiles: [tailscale]
+    labels: {elastdocker.addon: tailscale, elastdocker.about: "Kibana and the collector on your tailnet"}
+    depends_on:
+      kibana:
+        condition: service_healthy
+    environment:
+      TS_AUTHKEY: ${TS_AUTHKEY:-}
+      TS_AUTH_ONCE: "true"
+      TS_HOSTNAME: ${TS_HOSTNAME:-elk}
+      TS_STATE_DIR: /var/lib/tailscale
+      TS_SERVE_CONFIG: /config/serve.json
+      TS_ENABLE_HEALTH_CHECK: "true"
+    volumes:
+      - ./tailscale:/config:ro
+      - tailscale-data:/var/lib/tailscale
+    healthcheck:
+      test: wget -q -O /dev/null http://127.0.0.1:9002/healthz
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 1m
+      start_interval: 2s
+
+  elasticsearch-1:
+    <<: [*elasticsearch, *after-elasticsearch]
+    profiles: [nodes]
+    labels: {<<: *monitored, elastdocker.addon: nodes, elastdocker.about: Two more Elasticsearch nodes}
+    environment:
+      <<: *elasticsearch-env
+      ELASTIC_NODE_NAME: ${ELASTIC_NODE_NAME_1:-elastdocker-node-1}
+    volumes:
+      - elasticsearch-data-1:/usr/share/elasticsearch/data
+      - elasticsearch-logs-1:/usr/share/elasticsearch/logs
+      - *es-config
+      - *es-roles
+      - *es-setup
+      - *es-cert
+      - *es-ca
+
+  elasticsearch-2:
+    <<: [*elasticsearch, *after-elasticsearch]
+    profiles: [nodes]
+    labels: {<<: *monitored, elastdocker.addon: nodes}
+    environment:
+      <<: *elasticsearch-env
+      ELASTIC_NODE_NAME: ${ELASTIC_NODE_NAME_2:-elastdocker-node-2}
+    volumes:
+      - elasticsearch-data-2:/usr/share/elasticsearch/data
+      - elasticsearch-logs-2:/usr/share/elasticsearch/logs
+      - *es-config
+      - *es-roles
+      - *es-setup
+      - *es-cert
+      - *es-ca
+
+volumes:
+  elasticsearch-data:
+  elasticsearch-data-1:
+  elasticsearch-data-2:
+  elasticsearch-logs:
+  elasticsearch-logs-1:
+  elasticsearch-logs-2:
+  kibana-logs:
+  logstash-logs:
+  monitor-data:
+  docker-data:
+  fleet-data:
+  tailscale-data:
+
+networks:
+  default:
+    name: ${ELK_NETWORK_NAME:-elastic}
+    external: ${ELK_NETWORK_EXTERNAL:-false}

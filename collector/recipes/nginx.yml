@@ -1,0 +1,10 @@
+# Collects metrics from nginx, which must serve the stub_status page. Its settings are in recipes.env.
+receivers:
+  nginx:
+    endpoint: ${env:NGINX_STATUS_URL}
+
+service:
+  pipelines:
+    metrics/nginx:
+      receivers: [nginx]
+      exporters: [otlp_http/metrics]

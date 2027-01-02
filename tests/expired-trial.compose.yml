@@ -1,0 +1,16 @@
+# Elasticsearch with a clock that is 35 days ahead.
+services:
+  elasticsearch:
+    image: elktest/elasticsearch-later
+    build:
+      context: tests
+      dockerfile_inline: |
+        FROM elastdocker/elasticsearch:${ELK_VERSION:-9.6.0}
+        USER 0
+        RUN rpm -U https://dl.fedoraproject.org/pub/epel/epel-release-latest-9.noarch.rpm && microdnf install -y libfaketime
+        USER 1000:0
+    environment:
+      LD_PRELOAD: /usr/lib64/libfaketimeMT.so.1
+      FAKETIME: +35d
+      FAKETIME_DONT_FAKE_MONOTONIC: 1
+      xpack.ml.enabled: "false"

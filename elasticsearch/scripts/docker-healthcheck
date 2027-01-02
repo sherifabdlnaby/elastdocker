@@ -1,14 +1,17 @@
 #!/bin/bash
-set -eo pipefail
+api() { # <method> <path>
+  curl -s --cacert config/certs/ca/ca.crt -u "elastic:$ELASTIC_PASSWORD" -X "$1" "https://localhost:9200$2"
+}
 
-host="$(hostname --ip-address || echo '127.0.0.1')"
-
-if health="$(curl -fsSL "https://$ELASTIC_USERNAME:$ELASTIC_PASSWORD@$host:$ELASTICSEARCH_PORT/_cat/health?h=status" --insecure)"; then
-  health="$(echo "$health" | sed -r 's/^[[:space:]]+|[[:space:]]+$//g')" # trim whitespace (otherwise we'll have "green ")
-  if [ "$health" = 'green' ] || [ "$health" = "yellow" ]; then
-    exit 0
-  fi
-  echo >&2 "unexpected health status: $health"
+# An expired trial blocks cluster health and stops Kibana from starting, until the license is basic.
+if [[ $(api GET '/_license?filter_path=license.status,license.type') == *'"expired"'*'"trial"'* ]]; then
+  api POST '/_license/start_basic?acknowledge=true'
 fi
 
-exit 1
+[[ $(api GET '/_cluster/health?wait_for_status=yellow&timeout=5s') =~ \"status\":\"(yellow|green)\" ]] || exit 1
+
+# Data that arrives before these templates goes to a plain index, where the screens of Kibana can't find it.
+templates=$(api GET '/_index_template?filter_path=index_templates.name')
+for name in logs {logs,metrics,traces}-otel@template traces-apm@template .monitoring-{es,kibana,logstash,beats}-mb; do
+  [[ $templates == *"\"$name\""* ]] || exit 1
+done

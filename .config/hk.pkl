@@ -63,7 +63,8 @@ local commitGates: Mapping<String, Step> = new Mapping<String, Step> {
   // markdown + links
   ["rumdl"] = Builtins.rumdl // auto-discovers .config/rumdl.toml
   // dead links, offline (local/relative links and anchors only); see .config/lychee.toml
-  ["lychee"] = (Builtins.lychee) { check = withFlag(Builtins.lychee.check, "lychee", "--config=.config/lychee.toml") }
+  // Markdown only: lychee fails on shell and Compose text that looks like a URL (`https://localhost:$PORT`).
+  ["lychee"] = (Builtins.lychee) { glob = List("**/*.md"); check = withFlag(Builtins.lychee.check, "lychee", "--config=.config/lychee.toml") }
 
   // spelling & secrets
   ["typos"] = (Builtins.typos) {

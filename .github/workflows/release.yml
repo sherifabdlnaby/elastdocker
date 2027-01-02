@@ -2,6 +2,9 @@ name: Release
 # Each merged PR's release:* label decides the bump; the merge is tagged and released with generated notes.
 #   open PR ................. gate fails without a release:* label; a sticky comment previews the tag
 #   merged, no label ........ release:minor; several labels: major > minor > patch; release:skip cuts nothing
+#   release:major ........... the major version follows Elasticsearch (ELK_VERSION in docker-compose.yml), so a
+#                             breaking change within the same Elasticsearch major bumps the minor version
+#   notes ................... .github/release-notes/<tag>.md, when it exists, goes above the generated notes
 #   dispatch ................ explicit `version` wins (a `-` marks a pre-release), else `bump`
 
 on:
@@ -62,7 +65,7 @@ jobs:
           next_version() {
             IFS='.' read -r MA MI PA <<< "${PREV#v}"
             case "$1" in
-              major) MA=$((MA + 1)); MI=0; PA=0 ;;
+              major) ES=$(sed -n '/ELK_VERSION:-/{s/.*ELK_VERSION:-\([0-9]*\).*/\1/p;q;}' docker-compose.yml); if [ "$MA" -lt "$ES" ]; then MA=$ES; MI=0; else MI=$((MI + 1)); fi; PA=0 ;;
               minor) MI=$((MI + 1)); PA=0 ;;
               *)     PA=$((PA + 1)) ;;
             esac
@@ -169,7 +172,7 @@ jobs:
             PREV="$(last_stable)"; [ -z "$PREV" ] && PREV="v0.0.0"
             IFS='.' read -r MA MI PA <<< "${PREV#v}"
             case "$BUMP" in
-              major) MA=$((MA + 1)); MI=0; PA=0 ;;
+              major) ES=$(sed -n '/ELK_VERSION:-/{s/.*ELK_VERSION:-\([0-9]*\).*/\1/p;q;}' docker-compose.yml); if [ "$MA" -lt "$ES" ]; then MA=$ES; MI=0; else MI=$((MI + 1)); fi; PA=0 ;;
               minor) MI=$((MI + 1)); PA=0 ;;
               *)     PA=$((PA + 1)) ;;
             esac
@@ -223,6 +226,7 @@ jobs:
           args=(--title "$TAG 🚀" --generate-notes)
           if [ "$PRE" = true ]; then args+=(--prerelease); else args+=(--latest); fi
           [ -n "$NOTES_START" ] && args+=(--notes-start-tag "$NOTES_START")
+          [ -f ".github/release-notes/$TAG.md" ] && args+=(--notes-file ".github/release-notes/$TAG.md")
           gh release create "$TAG" "${args[@]}"
 
       - name: Comment on the merged PR
@@ -246,7 +250,7 @@ jobs:
           next_version() {
             IFS='.' read -r MA MI PA <<< "${PREV#v}"
             case "$1" in
-              major) MA=$((MA + 1)); MI=0; PA=0 ;;
+              major) ES=$(sed -n '/ELK_VERSION:-/{s/.*ELK_VERSION:-\([0-9]*\).*/\1/p;q;}' docker-compose.yml); if [ "$MA" -lt "$ES" ]; then MA=$ES; MI=0; else MI=$((MI + 1)); fi; PA=0 ;;
               minor) MI=$((MI + 1)); PA=0 ;;
               *)     PA=$((PA + 1)) ;;
             esac

@@ -1,0 +1,11 @@
+# Collects metrics from Kafka. Its settings are in recipes.env.
+receivers:
+  kafka_metrics:
+    brokers: ${env:KAFKA_BROKERS}
+    scrapers: [brokers, topics, consumers]
+
+service:
+  pipelines:
+    metrics/kafka:
+      receivers: [kafka_metrics]
+      exporters: [otlp_http/metrics]

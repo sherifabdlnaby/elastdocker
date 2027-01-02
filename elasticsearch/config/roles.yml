@@ -1,0 +1,27 @@
+# Roles for the logins that setup/setup.sh creates.
+
+telemetry_writer:
+  cluster: [monitor]
+  indices:
+    - names: ["logs-*", "metrics-*", "traces-*", "exemplars-*"]
+      privileges: [auto_configure, create_doc]
+
+snapshot_monitor:
+  cluster: [monitor_snapshot]
+
+logstash_pipeline:
+  cluster: [monitor, manage_index_templates, manage_ilm]
+  indices:
+    - names: ["*"]
+      privileges: [create_index, read, write, auto_configure, view_index_metadata]
+
+apm_server:
+  cluster: [monitor]
+  indices:
+    - names: ["logs-*", "metrics-*", "traces-*"]
+      privileges: [auto_configure, create_doc]
+    - names: ["traces-apm.sampled-*"]
+      privileges: [read, maintenance, monitor]
+    - names: [".apm-agent-configuration", ".apm-source-map"]
+      privileges: [read]
+      allow_restricted_indices: true

@@ -1,0 +1,37 @@
+# Receives logs, metrics and traces over OTLP and writes them to Elasticsearch.
+receivers:
+  otlp:
+    protocols:
+      grpc:
+        endpoint: 0.0.0.0:4317
+      http:
+        endpoint: 0.0.0.0:4318
+        cors:
+          allowed_origins: ["http://localhost:*", "http://127.0.0.1:*"]
+
+processors:
+  elasticapm: {} # fields that the Applications screens in Kibana need
+
+connectors:
+  elasticapm: {} # service metrics for the Applications screens, computed from traces
+
+service:
+  telemetry:
+    metrics:
+      readers:
+        - pull:
+            exporter:
+              prometheus:
+                host: 0.0.0.0
+                port: 8888
+  pipelines:
+    logs:
+      receivers: [otlp]
+      exporters: [elasticapm, elasticsearch]
+    traces:
+      receivers: [otlp]
+      processors: [elasticapm]
+      exporters: [elasticapm, elasticsearch]
+    metrics:
+      receivers: [otlp, elasticapm]
+      exporters: [otlp_http/metrics]
