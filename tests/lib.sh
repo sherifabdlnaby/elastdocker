@@ -129,9 +129,10 @@ elastic_calls='
 '
 
 no_deprecations() {
+  # First, because the next check makes a deprecated call itself: it reads the system indices.
+  check "no deprecated call" no_deprecated_calls
   check "no deprecated Elasticsearch setting" no_elasticsearch_deprecations
   check "no deprecated Kibana setting" no_kibana_deprecations
-  check "no deprecated call" no_deprecated_calls
   check "no deprecation in the logs of Logstash and the collectors" no_deprecations_in_logs
 }
 no_elasticsearch_deprecations() {
