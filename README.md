@@ -44,11 +44,11 @@ Stack Version: [9.6.0](https://www.elastic.co/docs/release-notes/elasticsearch#e
 
 ## Main Features 📜
 
-- Configured as a Production Single Node Cluster. (With a multi-node cluster option for experimenting).
+- <img src="https://cdn.jsdelivr.net/gh/devicons/devicon@v2.17.0/icons/elasticsearch/elasticsearch-original.svg" alt="" width="16" height="16"> Configured as a Production Single Node Cluster. (With a multi-node cluster option for experimenting).
 - Security Enabled By Default.
 - Configured to Enable:
   - Logging & Metrics Ingestion
-    - Option to collect logs of all Docker Containers running on the host. via `mise run elk:collect-docker-logs`.
+    - <img src="https://cdn.jsdelivr.net/gh/devicons/devicon@v2.17.0/icons/docker/docker-original.svg" alt="" width="16" height="16"> Option to collect logs of all Docker Containers running on the host. via `mise run elk:collect-docker-logs`.
   - APM
   - Alerting
   - Machine Learning
@@ -60,7 +60,8 @@ Stack Version: [9.6.0](https://www.elastic.co/docs/release-notes/elasticsearch#e
 - Self-Monitoring Metrics Enabled (using Elastic Agent for ES 9+).
 - Prometheus Exporter for Elasticsearch Metrics.
 - Embedded Container Healthchecks for Stack Images.
-- OpenTelemetry Collector to receive Logs, Metrics and Traces from your apps.
+- <img src="https://cdn.jsdelivr.net/gh/devicons/devicon@v2.17.0/icons/opentelemetry/opentelemetry-original.svg" alt="" width="16" height="16"> **OpenTelemetry** Collector to receive Logs, Metrics and Traces from your apps.
+- <img src="https://cdn.simpleicons.org/claude" alt="" width="16" height="16"> **Monitor Claude Code** with a ready dashboard for its cost, tokens and tools, or any other agent that supports OpenTelemetry. See [Monitor Claude Code](#monitor-claude-code).
 - Optional [Add-ons](#add-ons) such as Fleet Server, APM Server, Tailscale and a demo app.
 
 ### More points
@@ -340,6 +341,8 @@ claude
 ```
 
 Open the **Claude Code** dashboard to see the cost, the tokens, the tools it used, and the most expensive sessions. To have it for all your sessions, add the same variables to `env` in `~/.claude/settings.json`.
+
+Other agents that support OpenTelemetry can send their data to the stack too, using the settings from `mise run elk:connect`. The ready dashboard is for Claude Code only, so you will need to create your own for them.
 
 > Claude Code doesn't send your prompts or its responses by default, but it does send your account email and IDs.
 
